@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { Mic, MicOff, Image as ImageIcon, MapPin, Send, AlertCircle, CheckCircle, User, Phone, Star, ThumbsUp, RotateCcw, Clock, Calendar, Camera, Wallet, Shield, Package, Megaphone, CalendarDays, BarChart3, RefreshCw } from 'lucide-react';
-import { MapContainer, Marker, useMapEvents, TileLayer } from 'react-leaflet';
+import { MapContainer, Marker, Polygon, Circle, useMap, useMapEvents, TileLayer } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -26,13 +26,104 @@ L.Icon.Default.mergeOptions({
 
 
 
+const NEUTRAL_MAP_CENTER = [20.5937, 78.9629];
+const NEUTRAL_MAP_ZOOM = 5;
+
+function getBoundaryPolygonLatLngs(boundary) {
+  if (boundary?.mode !== 'polygon' || !Array.isArray(boundary.polygon)) return [];
+  return boundary.polygon
+    .map((pt) => getValidLocation(pt))
+    .filter(Boolean)
+    .map((pt) => [pt.lat, pt.lng]);
+}
+
+function getBoundaryBounds(boundary) {
+  if (!boundary) return null;
+
+  if (boundary.mode === 'polygon') {
+    const polygonLatLngs = getBoundaryPolygonLatLngs(boundary);
+    if (polygonLatLngs.length >= 3) {
+      return L.latLngBounds(polygonLatLngs);
+    }
+    return null;
+  }
+
+  if (boundary.mode === 'radius') {
+    const center = getValidLocation(boundary.center);
+    const radiusMeters = Number(boundary.radius);
+    if (center && Number.isFinite(radiusMeters) && radiusMeters > 0) {
+      const latDelta = radiusMeters / 111320;
+      const cosLat = Math.cos((center.lat * Math.PI) / 180);
+      const lngDelta = Math.abs(cosLat) > 1e-6 ? radiusMeters / (111320 * cosLat) : 0;
+      return L.latLngBounds([
+        [center.lat - latDelta, center.lng - lngDelta],
+        [center.lat + latDelta, center.lng + lngDelta],
+      ]);
+    }
+  }
+
+  return null;
+}
+
+function getBoundaryCenter(boundary) {
+  if (!boundary) return null;
+
+  if (boundary.mode === 'radius') {
+    const center = getValidLocation(boundary.center);
+    if (center) return [center.lat, center.lng];
+  }
+
+  if (boundary.mode === 'polygon') {
+    const polygonLatLngs = getBoundaryPolygonLatLngs(boundary);
+    if (polygonLatLngs.length >= 3) {
+      const sum = polygonLatLngs.reduce(
+        (acc, [lat, lng]) => ({ lat: acc.lat + lat, lng: acc.lng + lng }),
+        { lat: 0, lng: 0 }
+      );
+      return [sum.lat / polygonLatLngs.length, sum.lng / polygonLatLngs.length];
+    }
+  }
+
+  return null;
+}
+
+function ComplaintMapViewUpdater({ boundary, selectedLocation }) {
+  const map = useMap();
+  const hasFittedBoundaryRef = useRef(false);
+  const hasCenteredSelectionRef = useRef(false);
+
+  useEffect(() => {
+    if (!map) return;
+
+    const bounds = getBoundaryBounds(boundary);
+    if (bounds && !hasFittedBoundaryRef.current) {
+      hasFittedBoundaryRef.current = true;
+      map.invalidateSize();
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17 });
+      return;
+    }
+
+    if (!bounds && !hasFittedBoundaryRef.current && !hasCenteredSelectionRef.current) {
+      const validSelection = getValidLocation(selectedLocation);
+      if (validSelection) {
+        hasCenteredSelectionRef.current = true;
+        map.invalidateSize();
+        map.setView([validSelection.lat, validSelection.lng], 16);
+      }
+    }
+  }, [boundary, selectedLocation, map]);
+
+  return null;
+}
+
 function LocationSelector({ location, setLocation }) {
   useMapEvents({
     click(e) {
       setLocation({ lat: e.latlng.lat, lng: e.latlng.lng });
     },
   });
-  return location ? <Marker position={[location.lat, location.lng]} /> : null;
+  const validLocation = getValidLocation(location);
+  return validLocation ? <Marker position={[validLocation.lat, validLocation.lng]} /> : null;
 }
 
 const StatusTimelineView = ({ complaint }) => {
@@ -97,6 +188,9 @@ const UserDashboard = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [location, setLocation] = useState(null);
   const [showMapModal, setShowMapModal] = useState(false);
+  const [societyBoundary, setSocietyBoundary] = useState(null);
+  const [boundaryLoading, setBoundaryLoading] = useState(false);
+  const [boundaryError, setBoundaryError] = useState('');
   const [image, setImage] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -167,6 +261,48 @@ const UserDashboard = () => {
     }
   };
 
+  const fetchBoundary = async (userId, communityId) => {
+    if (!userId && !communityId) {
+      setSocietyBoundary(null);
+      setBoundaryError('Unable to determine your society boundary context.');
+      return;
+    }
+    setBoundaryLoading(true);
+    setBoundaryError('');
+    try {
+      const headers = {};
+      if (communityId) {
+        headers['x-community-id'] = String(communityId);
+      }
+      if (userId) {
+        headers['x-user-id'] = String(userId);
+      }
+      const activeToken = authToken || localStorage.getItem('token');
+      if (activeToken) {
+        headers['Authorization'] = `Bearer ${activeToken}`;
+      }
+      const res = await axios.get(`${API_BASE_URL}/boundary`, {
+        headers,
+        params: userId ? { userId } : undefined,
+      });
+      if (res.data?.success && res.data?.configured && res.data?.boundary) {
+        setSocietyBoundary(res.data.boundary);
+        setBoundaryError('');
+      } else {
+        setSocietyBoundary(null);
+        setBoundaryError(res.data?.message || 'No society boundary has been configured yet for this community.');
+      }
+    } catch (err) {
+      console.error('Error fetching society boundary', err);
+      setSocietyBoundary(null);
+      setBoundaryError(
+        err?.response?.data?.message || 'Unable to load the saved society boundary right now.'
+      );
+    } finally {
+      setBoundaryLoading(false);
+    }
+  };
+
   useEffect(() => {
     let parsed = authUser || null;
     if (!parsed) {
@@ -189,7 +325,10 @@ const UserDashboard = () => {
 
     const run = async () => {
       // Society-scoped fetches
-      await fetchComplaints(uid, communityId);
+      await Promise.all([
+        fetchComplaints(uid, communityId),
+        fetchBoundary(uid, communityId),
+      ]);
 
       // Keep map settings call non-blocking
       try {
@@ -619,7 +758,12 @@ const UserDashboard = () => {
 
               <button
                 type="button"
-                onClick={() => setShowMapModal(true)}
+                onClick={() => {
+                  setShowMapModal(true);
+                  if (!societyBoundary && !boundaryLoading) {
+                    fetchBoundary(user?.id || user?._id, user?.communityId);
+                  }
+                }}
                 className={`flex-1 flex items-center justify-center py-2.5 px-4 border rounded-xl text-sm font-medium transition-all ${
                   location 
                     ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-600 dark:text-green-400' 
@@ -945,42 +1089,100 @@ const UserDashboard = () => {
       )}
 
       {/* Map Modal */}
-      {showMapModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-gray-900 rounded-3xl w-full max-w-4xl h-[80vh] flex flex-col overflow-hidden border border-gray-200 dark:border-gray-800 shadow-2xl">
-            <div className="p-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center bg-gray-50 dark:bg-gray-950/50">
-              <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center">
-                <MapPin className="w-5 h-5 mr-2 text-primary" />
-                Select Location on Community Map
-              </h3>
-              <button 
-                onClick={() => setShowMapModal(false)}
-                className="text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white bg-gray-200 dark:bg-gray-800 px-4 py-2 rounded-lg text-sm font-bold transition-colors"
-              >
-                Close & Save
-              </button>
-            </div>
-            <div className="flex-grow bg-gray-200 dark:bg-gray-950 relative z-0">
-              <MapContainer 
-                center={[28.6139, 77.2090]}
-                zoom={15}
-                style={{ height: '100%', width: '100%', zIndex: 0 }}
-              >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-                <LocationSelector location={location} setLocation={setLocation} />
-              </MapContainer>
-            </div>
-            <div className="p-3 bg-gray-50 dark:bg-gray-950/50 border-t border-gray-200 dark:border-gray-800 text-center text-sm font-medium text-gray-500 dark:text-gray-400">
-              {location
-                ? `Location selected (${location.lat.toFixed(5)}, ${location.lng.toFixed(5)})! Click "Close & Save" when done.`
-                : 'Click anywhere on the map to drop a pin.'}
+      {showMapModal && (() => {
+        const validSelectedLocation = getValidLocation(location);
+        const boundaryCenter = getBoundaryCenter(societyBoundary);
+        const boundaryPolygonLatLngs = getBoundaryPolygonLatLngs(societyBoundary);
+        const boundaryRadiusCenter =
+          societyBoundary?.mode === 'radius' ? getValidLocation(societyBoundary.center) : null;
+        const boundaryRadiusMeters =
+          societyBoundary?.mode === 'radius' ? Number(societyBoundary.radius) : 0;
+        const hasValidPolygonBoundary = boundaryPolygonLatLngs.length >= 3;
+        const hasValidRadiusBoundary = Boolean(
+          boundaryRadiusCenter && Number.isFinite(boundaryRadiusMeters) && boundaryRadiusMeters > 0
+        );
+        const modalInitialCenter = boundaryCenter
+          ? boundaryCenter
+          : validSelectedLocation
+          ? [validSelectedLocation.lat, validSelectedLocation.lng]
+          : NEUTRAL_MAP_CENTER;
+        const modalInitialZoom = boundaryCenter ? 16 : validSelectedLocation ? 16 : NEUTRAL_MAP_ZOOM;
+
+        return (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-950/80 backdrop-blur-sm animate-fade-in">
+            <div className="bg-white dark:bg-gray-900 rounded-3xl w-full max-w-4xl h-[80vh] flex flex-col overflow-hidden border border-gray-200 dark:border-gray-800 shadow-2xl">
+              <div className="p-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center bg-gray-50 dark:bg-gray-950/50">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center">
+                  <MapPin className="w-5 h-5 mr-2 text-primary" />
+                  Select Location on Community Map
+                </h3>
+                <button 
+                  onClick={() => setShowMapModal(false)}
+                  className="text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white bg-gray-200 dark:bg-gray-800 px-4 py-2 rounded-lg text-sm font-bold transition-colors"
+                >
+                  Close & Save
+                </button>
+              </div>
+              {boundaryLoading ? (
+                <div className="px-4 py-2 bg-blue-50 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-300">
+                  Loading saved society location and boundary...
+                </div>
+              ) : !hasValidPolygonBoundary && !hasValidRadiusBoundary && boundaryError ? (
+                <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+                  {boundaryError} You can still select a pin anywhere on the map.
+                </div>
+              ) : null}
+              <div className="flex-grow bg-gray-200 dark:bg-gray-950 relative z-0">
+                <MapContainer 
+                  center={modalInitialCenter}
+                  zoom={modalInitialZoom}
+                  style={{ height: '100%', width: '100%', zIndex: 0 }}
+                >
+                  <TileLayer
+                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  />
+                  <ComplaintMapViewUpdater
+                    boundary={societyBoundary}
+                    selectedLocation={validSelectedLocation}
+                  />
+                  {hasValidPolygonBoundary && (
+                    <Polygon
+                      positions={boundaryPolygonLatLngs}
+                      interactive={false}
+                      pathOptions={{
+                        color: societyBoundary.enabled ? '#2563eb' : '#9ca3af',
+                        fillColor: societyBoundary.enabled ? '#3b82f6' : '#d1d5db',
+                        fillOpacity: 0.18,
+                        weight: 3,
+                      }}
+                    />
+                  )}
+                  {hasValidRadiusBoundary && (
+                    <Circle
+                      center={[boundaryRadiusCenter.lat, boundaryRadiusCenter.lng]}
+                      radius={boundaryRadiusMeters}
+                      interactive={false}
+                      pathOptions={{
+                        color: societyBoundary.enabled ? '#059669' : '#9ca3af',
+                        fillColor: societyBoundary.enabled ? '#10b981' : '#d1d5db',
+                        fillOpacity: 0.18,
+                        weight: 2.5,
+                      }}
+                    />
+                  )}
+                  <LocationSelector location={location} setLocation={setLocation} />
+                </MapContainer>
+              </div>
+              <div className="p-3 bg-gray-50 dark:bg-gray-950/50 border-t border-gray-200 dark:border-gray-800 text-center text-sm font-medium text-gray-500 dark:text-gray-400">
+                {validSelectedLocation
+                  ? `Location selected (${validSelectedLocation.lat.toFixed(5)}, ${validSelectedLocation.lng.toFixed(5)})! Click "Close & Save" when done.`
+                  : 'Click anywhere on the map to drop a pin.'}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
