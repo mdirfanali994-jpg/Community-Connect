@@ -30,6 +30,7 @@ import Events from './pages/Events';
 import AdminEvents from './pages/AdminEvents';
 import Polls from './pages/Polls';
 import AdminPolls from './pages/AdminPolls';
+import InstallAppBanner from './components/InstallAppBanner';
 
 function App() {
   const [isDark, setIsDark] = useState(() => {
@@ -257,6 +258,7 @@ function App() {
               </ErrorBoundary>
             </div>
           </main>
+          <InstallAppBanner />
         </div>
       </AuthProvider>
     </Router>
