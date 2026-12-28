@@ -678,7 +678,14 @@ app.get('/api/complaints', ensureMongoConnected, async (req, res) => {
         const filteredComplaints = await Complaint.find(query).sort({ createdAt: -1, date: -1 }).lean();
         return res.json({ success: true, complaints: filteredComplaints });
     } catch (err) {
-        console.error('GET /api/complaints error:', err);
+        console.error('GET /api/complaints error:', {
+            name: err?.name,
+            message: err?.message,
+            stack: err?.stack,
+            role: req.query?.role || null,
+            userId: req.query?.userId || null,
+            mongoReadyState: mongoose.connection.readyState,
+        });
         return res.status(500).json({ success: false, message: 'Server error retrieving complaints' });
     }
 });

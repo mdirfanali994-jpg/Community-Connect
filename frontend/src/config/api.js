@@ -1,16 +1,11 @@
-const getEnv = (key) => {
-  const v = import.meta?.env?.[key];
-  return v === undefined ? undefined : v;
-};
-
 export const API_BASE_URL =
-  getEnv("VITE_API_BASE_URL") ||
+  import.meta.env.VITE_API_BASE_URL ||
   "https://community-connect-backend-wqwc.onrender.com/api";
 
 export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, "");
 
 export const SOCKET_URL =
-  getEnv("VITE_SOCKET_URL") ||
+  import.meta.env.VITE_SOCKET_URL ||
   BACKEND_ORIGIN ||
   "https://community-connect-backend-wqwc.onrender.com";
 
