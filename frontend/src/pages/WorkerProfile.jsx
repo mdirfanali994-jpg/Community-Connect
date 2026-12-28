@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { User, Phone, Mail, Star, Briefcase, MapPin, Award, Clock, CheckCircle, Shield, ArrowLeft, Wrench, Calendar } from 'lucide-react';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getUploadUrl } from '../config/api';
 
 const WorkerProfile = () => {
   const navigate = useNavigate();
@@ -116,7 +116,7 @@ const WorkerProfile = () => {
           {/* Photo */}
           {worker.profilePhoto ? (
             <img
-            src={`${API_BASE_URL.replace('/api', '')}/uploads/${worker.profilePhoto}`}
+            src={getUploadUrl(worker.profilePhoto)}
               alt={worker.name}
               className="w-24 h-24 sm:w-32 sm:h-32 rounded-2xl object-cover border-2 border-primary/20 shadow-lg"
             />

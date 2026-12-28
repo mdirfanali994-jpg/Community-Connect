@@ -7,9 +7,11 @@ import {
   Activity, Star, ThumbsUp, Play, Send, XCircle, ToggleLeft, ToggleRight,
   Shield
 } from 'lucide-react';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getUploadUrl } from '../config/api';
 import { useAuth } from '../context/AuthContext';
+import { connectAsRole } from '../services/socket';
 import VisitorSecurityDashboard from './VisitorSecurityDashboard';
+import { getValidLocation } from '../components/ComplaintLocationPreview';
 
 const STATUS_STYLES = {
   'Assigned': 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800',
@@ -48,6 +50,20 @@ const WorkerDashboard = () => {
     setUser(parsedUser);
     fetchWorkerData();
     fetchComplaints();
+
+    if (parsedUser?.communityId) {
+      const socket = connectAsRole('worker', parsedUser.communityId);
+      const onComplaintChange = () => {
+        fetchComplaints();
+        fetchWorkerData();
+      };
+      socket.on('complaint:updated', onComplaintChange);
+      socket.on('notification:new', onComplaintChange);
+      return () => {
+        socket.off('complaint:updated', onComplaintChange);
+        socket.off('notification:new', onComplaintChange);
+      };
+    }
   }, [navigate]);
 
   const fetchWorkerData = async () => {
@@ -124,7 +140,7 @@ const WorkerDashboard = () => {
   const stats = {
     assigned: complaints.filter(c => c.status === 'Assigned').length,
     accepted: complaints.filter(c => c.status === 'Accepted').length,
-    inProgress: complaints.filter(c => c.status === 'Work In Progress' || c.status === 'In Progress').length,
+    inProgress: complaints.filter(c => ['Work In Progress', 'In Progress', 'Started', 'Reopened'].includes(c.status)).length,
     completed: complaints.filter(c => c.status === 'Completed' || c.status === 'Closed').length,
     total: complaints.length
   };
@@ -280,6 +296,44 @@ const WorkerDashboard = () => {
                       </div>
                     </div>
                   </div>
+
+                  {c.image && (
+                    <div className="mb-4">
+                      <a
+                        href={getUploadUrl(c.image)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block rounded-xl overflow-hidden border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950/50"
+                      >
+                        <img
+                          src={getUploadUrl(c.image)}
+                          alt="Complaint evidence"
+                          className="h-36 w-auto max-w-full object-cover"
+                          onError={(e) => {
+                            e.target.onerror = null;
+                            e.target.style.display = 'none';
+                          }}
+                        />
+                      </a>
+                    </div>
+                  )}
+
+                  {getValidLocation(c.location) && (
+                    <div className="mb-4 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-1 rounded-lg">
+                        <MapPin className="w-3.5 h-3.5 mr-1.5" />
+                        Location: {Number(c.location.lat).toFixed(5)}, {Number(c.location.lng).toFixed(5)}
+                      </span>
+                      <a
+                        href={`https://www.google.com/maps?q=${Number(c.location.lat)},${Number(c.location.lng)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-semibold text-primary hover:underline"
+                      >
+                        Open Map ↗
+                      </a>
+                    </div>
+                  )}
 
                   {c.adminRemarks && (
                     <div className="mb-4 bg-yellow-50 dark:bg-yellow-500/5 p-3 rounded-xl border border-yellow-200 dark:border-yellow-500/10">

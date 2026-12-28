@@ -6,7 +6,8 @@ import {
   Image as ImageIcon, Video, FileText, Send, Camera, Star,
   ThumbsUp, XCircle, ChevronDown, ChevronUp
 } from 'lucide-react';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getUploadUrl } from '../config/api';
+import ComplaintLocationPreview, { getValidLocation } from '../components/ComplaintLocationPreview';
 
 const WorkTrackPage = () => {
   const { complaintId } = useParams();
@@ -15,6 +16,7 @@ const WorkTrackPage = () => {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [completionPhotos, setCompletionPhotos] = useState([]);
+  const [photoPreviews, setPhotoPreviews] = useState([]);
   const [completionVideo, setCompletionVideo] = useState(null);
   const [completionNotes, setCompletionNotes] = useState('');
   const [timeline, setTimeline] = useState([]);
@@ -47,7 +49,7 @@ const WorkTrackPage = () => {
         `${API_BASE_URL}/workers/${wId}/complaints`
       );
       if (res.data.success) {
-        const found = res.data.complaints.find(c => c.id === complaintId);
+        const found = res.data.complaints.find(c => c.id === complaintId || c._id === complaintId);
         if (found) {
           setComplaint(found);
         }
@@ -71,6 +73,14 @@ const WorkTrackPage = () => {
       console.error('Error fetching timeline', err);
     }
   };
+
+  useEffect(() => {
+    const urls = completionPhotos.map((file) => URL.createObjectURL(file));
+    setPhotoPreviews(urls);
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [completionPhotos]);
 
   const handlePhotoUpload = (e) => {
     const files = Array.from(e.target.files);
@@ -103,8 +113,7 @@ const WorkTrackPage = () => {
 
       const res = await axios.put(
         `${API_BASE_URL}/complaints/${complaintId}/complete`,
-        formData,
-        { headers: { 'Content-Type': 'multipart/form-data' } }
+        formData
       );
 
       if (res.data.success) {
@@ -130,8 +139,6 @@ const WorkTrackPage = () => {
       </div>
     );
   }
-
-  const imageBaseUrl = `${API_BASE_URL.replace('/api', '')}/uploads/`;
 
   return (
     <div className="space-y-6 animate-fade-in transition-colors duration-300">
@@ -201,10 +208,37 @@ const WorkTrackPage = () => {
             {complaint.image && (
               <div className="mt-4">
                 <span className="text-xs text-gray-500 uppercase tracking-wide block mb-2">Complaint Image</span>
-                <img
-                  src={`${imageBaseUrl}${complaint.image}`}
-                  alt="Complaint"
-                  className="rounded-xl max-h-64 object-cover border border-gray-200 dark:border-gray-800"
+                <a
+                  href={getUploadUrl(complaint.image)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-block"
+                >
+                  <img
+                    src={getUploadUrl(complaint.image)}
+                    alt="Complaint"
+                    className="rounded-xl max-h-64 object-cover border border-gray-200 dark:border-gray-800"
+                  />
+                </a>
+              </div>
+            )}
+
+            {/* Voice Attachment */}
+            {complaint.voice && (
+              <div className="mt-4">
+                <span className="text-xs text-gray-500 uppercase tracking-wide block mb-2">Voice Attachment</span>
+                <audio controls className="w-full" src={getUploadUrl(complaint.voice)} />
+              </div>
+            )}
+
+            {/* Complaint Location Map */}
+            {getValidLocation(complaint.location) && (
+              <div className="mt-4">
+                <span className="text-xs text-gray-500 uppercase tracking-wide block mb-2">Complaint Location (Map)</span>
+                <ComplaintLocationPreview
+                  location={complaint.location}
+                  label={`${complaint.userName} — Flat ${complaint.flatNumber}`}
+                  height="h-64"
                 />
               </div>
             )}
@@ -219,7 +253,7 @@ const WorkTrackPage = () => {
           </div>
 
           {/* Completion Form */}
-          {(complaint.status === 'Work In Progress' || complaint.status === 'In Progress' || complaint.status === 'Started' || complaint.status === 'Accepted') && (
+          {(['Assigned', 'Accepted', 'Started', 'Work In Progress', 'In Progress', 'Reopened'].includes(complaint.status)) && (
             <div className="bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-gray-800 p-6 transition-colors">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
                 <Camera className="w-5 h-5 mr-2 text-primary" />
@@ -242,7 +276,7 @@ const WorkTrackPage = () => {
                     {completionPhotos.map((photo, index) => (
                       <div key={index} className="relative w-24 h-24 rounded-xl overflow-hidden border border-gray-200 dark:border-gray-800">
                         <img
-                          src={URL.createObjectURL(photo)}
+                          src={photoPreviews[index]}
                           alt={`Preview ${index}`}
                           className="w-full h-full object-cover"
                         />
@@ -334,7 +368,7 @@ const WorkTrackPage = () => {
                 {complaint.completion.photos.map((photo, idx) => (
                   <div key={idx} className="rounded-xl overflow-hidden border border-gray-200 dark:border-gray-800">
                     <img
-                      src={`${imageBaseUrl}${photo}`}
+                      src={getUploadUrl(photo)}
                       alt={`Completion ${idx + 1}`}
                       className="w-full h-40 object-cover"
                     />
@@ -349,7 +383,7 @@ const WorkTrackPage = () => {
                     controls
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-800 max-h-64"
                   >
-                    <source src={`${imageBaseUrl}${complaint.completion.video}`} />
+                    <source src={getUploadUrl(complaint.completion.video)} />
                   </video>
                 </div>
               )}

@@ -7,7 +7,13 @@ import { API_BASE_URL } from '../config/api';
 
 const CommunityMap = () => {
   const [complaints, setComplaints] = useState([]);
+  const [boundary, setBoundary] = useState(null);
+  const [boundaryConfigured, setBoundaryConfigured] = useState(false);
+  const [boundaryError, setBoundaryError] = useState(null);
   const [boundaryCenter, setBoundaryCenter] = useState(null);
+  const [communityName, setCommunityName] = useState('');
+  const [unlocatedCount, setUnlocatedCount] = useState(0);
+  const [userRole, setUserRole] = useState('user');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -18,6 +24,8 @@ const CommunityMap = () => {
         const communityId = user?.communityId || user?.communityID || user?.community_id || null;
         const userId = user?.id || user?._id || user?.workerId || null;
         const role = user?.role || 'user';
+        setUserRole(role);
+        setCommunityName(user?.communityName || 'Your Society');
         const token = localStorage.getItem('token');
 
         const headers = {};
@@ -34,9 +42,10 @@ const CommunityMap = () => {
         }
 
         // Coordinate validator: strictly checks finite numbers within valid geographic ranges
-        // Never relies on truthiness checks so valid zero coordinates (0,0) are preserved
+        // Never relies on truthiness checks so valid zero coordinates are preserved
         const isValidCoordinate = (lat, lng) => {
           if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
+          if (lat === '' || lng === '') return false;
           const numLat = Number(lat);
           const numLng = Number(lng);
           return (
@@ -52,6 +61,9 @@ const CommunityMap = () => {
         // If unauthenticated or no community context, display neutral map view cleanly
         if (!userId && !communityId) {
           setComplaints([]);
+          setBoundary(null);
+          setBoundaryConfigured(false);
+          setBoundaryError(null);
           setBoundaryCenter(null);
           setLoading(false);
           return;
@@ -66,22 +78,28 @@ const CommunityMap = () => {
           return null;
         });
 
-        // 2. Fetch community boundary center if available
+        // 2. Fetch community boundary from backend
         const boundaryPromise = axios.get(`${API_BASE_URL}/boundary`, {
           headers,
           params: { userId }
-        }).catch(() => null);
+        }).catch((err) => {
+          console.warn('Map boundary fetch notice:', err?.response?.data?.message || err?.message);
+          return null;
+        });
 
         const [complaintsRes, boundaryRes] = await Promise.all([complaintsPromise, boundaryPromise]);
 
+        // Process complaints
         if (complaintsRes?.data?.success && Array.isArray(complaintsRes.data.complaints)) {
-          const validComplaints = complaintsRes.data.complaints.reduce((acc, c) => {
+          let validComplaints = [];
+          let unlocated = 0;
+          complaintsRes.data.complaints.forEach((c) => {
             const rawLat = c.location?.lat ?? c.lat;
             const rawLng = c.location?.lng ?? c.lng;
             if (isValidCoordinate(rawLat, rawLng)) {
               const lat = Number(rawLat);
               const lng = Number(rawLng);
-              acc.push({
+              validComplaints.push({
                 ...c,
                 location: {
                   ...(c.location || {}),
@@ -91,16 +109,24 @@ const CommunityMap = () => {
                 lat,
                 lng
               });
+            } else {
+              unlocated++;
             }
-            return acc;
-          }, []);
+          });
           setComplaints(validComplaints);
+          setUnlocatedCount(unlocated);
         } else {
           setComplaints([]);
+          setUnlocatedCount(0);
         }
 
+        // Process boundary
         if (boundaryRes?.data?.success && boundaryRes.data.configured && boundaryRes.data.boundary) {
           const b = boundaryRes.data.boundary;
+          setBoundary(b);
+          setBoundaryConfigured(true);
+          setBoundaryError(null);
+
           if (b.mode === 'radius' && b.center && isValidCoordinate(b.center.lat, b.center.lng)) {
             setBoundaryCenter([Number(b.center.lat), Number(b.center.lng)]);
           } else if (b.mode === 'polygon' && Array.isArray(b.polygon)) {
@@ -113,9 +139,20 @@ const CommunityMap = () => {
               setBoundaryCenter([sum.lat / validPts.length, sum.lng / validPts.length]);
             }
           }
+        } else {
+          setBoundary(null);
+          setBoundaryConfigured(false);
+          if (boundaryRes?.data?.message) {
+            setBoundaryError(boundaryRes.data.message);
+          } else if (!boundaryRes) {
+            setBoundaryError('Unable to retrieve community boundary configuration.');
+          } else {
+            setBoundaryError('No boundary configured for this community.');
+          }
         }
       } catch (error) {
         console.error('Error fetching map data:', error);
+        setBoundaryError('Failed to load map data from server.');
       } finally {
         setLoading(false);
       }
@@ -131,13 +168,20 @@ const CommunityMap = () => {
             <MapPin className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">Interactive Community Map</h1>
-            <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors text-sm">Geographic view of community issues and status</p>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">
+              Community Map {communityName ? `— ${communityName}` : ''}
+            </h1>
+            <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors text-sm">
+              Real geographical map view of community boundary, coordinates, and complaint statuses
+            </p>
           </div>
         </div>
-        <Link to="/public-board" className="flex items-center px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 rounded-xl transition-colors">
+        <Link
+          to={userRole === 'admin' ? '/admin/dashboard' : userRole === 'worker' ? '/worker/dashboard' : '/user/dashboard'}
+          className="flex items-center px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 rounded-xl transition-colors"
+        >
           <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to List
+          Back to Dashboard
         </Link>
       </div>
 
@@ -147,7 +191,15 @@ const CommunityMap = () => {
             <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-primary"></div>
           </div>
         ) : (
-          <InteractiveComplaintMap complaintsData={complaints} communityCenter={boundaryCenter} />
+          <InteractiveComplaintMap
+            complaintsData={complaints}
+            communityBoundary={boundary}
+            communityCenter={boundaryCenter}
+            communityName={communityName}
+            boundaryConfigured={boundaryConfigured}
+            boundaryError={boundaryError}
+            unlocatedCount={unlocatedCount}
+          />
         )}
       </div>
     </div>

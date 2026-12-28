@@ -19,7 +19,7 @@ const listResidentRequests = async (req, res) => {
       communityId: adminCommunityId,
     };
 
-    const requests = await CommunityUser.find(query).sort({ createdAt: -1 }).lean();
+    const requests = await CommunityUser.find(query).select('-password').sort({ createdAt: -1 }).lean();
 
     const response = requests.map((r) => ({
       ...r,
@@ -43,7 +43,7 @@ const approveResidentRequest = async (req, res) => {
     const updated = await CommunityUser.findOneAndUpdate(
       { _id: requestId, role: 'resident', communityId: adminCommunityId },
       { status: 'approved', isActive: true },
-      { new: true, lean: true }
+      { new: true, lean: true, select: '-password' }
     );
 
     if (!updated) {
@@ -65,7 +65,7 @@ const rejectResidentRequest = async (req, res) => {
     const updated = await CommunityUser.findOneAndUpdate(
       { _id: requestId, role: 'resident', communityId: adminCommunityId },
       { status: 'rejected', isActive: false },
-      { new: true, lean: true }
+      { new: true, lean: true, select: '-password' }
     );
 
     if (!updated) {

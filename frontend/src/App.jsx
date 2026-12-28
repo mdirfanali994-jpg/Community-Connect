@@ -67,7 +67,7 @@ function App() {
                 <div className="flex items-center space-x-4">
                   <Link to="/map" className="flex items-center text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-primary dark:hover:text-primary transition-colors">
                     <MapPin className="w-4 h-4 mr-1.5" />
-                    Map View
+                    Run Map View
                   </Link>
                   <button 
                     onClick={toggleTheme}

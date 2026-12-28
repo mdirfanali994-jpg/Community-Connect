@@ -359,7 +359,8 @@ const listAllWorkers = async (req, res) => {
       filter.status = status;
     }
     if (search) {
-      const searchRegex = new RegExp(String(search), 'i');
+      const escapedSearch = String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapedSearch, 'i');
       filter.$or = [
         { name: searchRegex },
         { email: searchRegex },
@@ -369,7 +370,7 @@ const listAllWorkers = async (req, res) => {
       ];
     }
 
-    const workers = await Worker.find(filter).sort({ createdAt: -1 }).lean();
+    const workers = await Worker.find(filter).select('-password').sort({ createdAt: -1 }).lean();
 
     // Get active job counts
     const activeComplaints = await Complaint.find({
@@ -415,7 +416,7 @@ const getWorkerById = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
-    const worker = await Worker.findOne({ _id: workerId, communityId: scopeCommunityId }).lean();
+    const worker = await Worker.findOne({ _id: workerId, communityId: scopeCommunityId }).select('-password').lean();
     if (!worker) {
       return res.status(404).json({ success: false, message: 'Worker not found' });
     }

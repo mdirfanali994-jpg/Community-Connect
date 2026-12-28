@@ -43,6 +43,58 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
 });
 
+// Complaint upload: allows images and voice/audio files
+const complaintFileFilter = (req, file, cb) => {
+  const allowedMimes = [
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    'audio/webm',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/ogg',
+    'audio/mp4',
+  ];
+  if (allowedMimes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Unsupported file type. Only images and audio files are allowed.'));
+  }
+};
+
+const complaintUpload = multer({
+  storage,
+  fileFilter: complaintFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+});
+
+// Completion proof upload: allows images and videos (kept under 15 MB for MongoDB BSON limit)
+const completionFileFilter = (req, file, cb) => {
+  const allowedMimes = [
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/ogg',
+  ];
+  if (allowedMimes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Unsupported file type. Only images and videos are allowed.'));
+  }
+};
+
+const completionUpload = multer({
+  storage,
+  fileFilter: completionFileFilter,
+  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB
+});
+
 // ─── Persistent Storage (MongoDB) ──────────────────────────────────────────────
 
 const uploadFileSchema = new mongoose.Schema({
@@ -151,4 +203,23 @@ async function persistUploadedFiles(req, res, next) {
   next();
 }
 
-module.exports = { upload, uploadsDir, persistFileToMongo, getFileFromMongo, persistUploadedFiles };
+async function deleteFileFromMongo(filename) {
+  try {
+    if (!filename) return;
+    const Model = getUploadFileModel();
+    await Model.deleteOne({ filename });
+  } catch (err) {
+    console.error('deleteFileFromMongo error:', err);
+  }
+}
+
+module.exports = {
+  upload,
+  complaintUpload,
+  completionUpload,
+  uploadsDir,
+  persistFileToMongo,
+  getFileFromMongo,
+  deleteFileFromMongo,
+  persistUploadedFiles,
+};

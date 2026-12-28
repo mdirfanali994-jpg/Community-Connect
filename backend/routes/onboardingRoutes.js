@@ -22,7 +22,8 @@ router.get('/communities', async (req, res) => {
       return res.json({ success: true, communities: [] });
     }
 
-    const regex = new RegExp(String(search), 'i');
+    const escapedSearch = String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escapedSearch, 'i');
     const communities = await Community
       .find({ name: regex })
       .select({ name: 1 })

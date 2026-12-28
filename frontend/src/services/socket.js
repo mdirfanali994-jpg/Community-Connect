@@ -6,8 +6,11 @@ let socketSingleton = null;
 export const getSocket = () => {
   if (!socketSingleton) {
     socketSingleton = io(SOCKET_URL, {
-      transports: ['websocket'],
-      autoConnect: false
+      transports: ['websocket', 'polling'],
+      autoConnect: false,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
     });
   }
   return socketSingleton;

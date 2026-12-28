@@ -1,8 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 
 const {
   createWorker,
@@ -15,20 +12,7 @@ const {
   updateWorkerAvailability,
   getWorkerAnalytics
 } = require('../controllers/workerController');
-const { persistUploadedFiles } = require('../middleware/multer');
-
-// Multer config for worker uploads
-const workerStorage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        const dir = path.join(__dirname, '..', 'uploads');
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        cb(null, dir);
-    },
-    filename: function (req, file, cb) {
-        cb(null, Date.now() + '-' + file.originalname);
-    }
-});
-const upload = multer({ storage: workerStorage });
+const { upload, persistUploadedFiles } = require('../middleware/multer');
 
 // IMPORTANT: Route order matters in Express 5.
 // Static paths like /all, /analytics/summary must be defined BEFORE parameterized paths like /:workerId.

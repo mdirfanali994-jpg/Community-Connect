@@ -8,8 +8,8 @@ const {
 } = require('../controllers/notificationController');
 
 router.get('/api/notifications', getNotificationsForRole);
-router.put('/api/notifications/:id/read', markNotificationRead);
 router.put('/api/notifications/read-all', markAllReadForRole);
+router.put('/api/notifications/:id/read', markNotificationRead);
 
 module.exports = router;
 

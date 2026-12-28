@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { BarChart, CheckCircle, Clock, Trash2, Wrench, XCircle, UserCheck, UserX, Search, ToggleLeft, ToggleRight, Star, Shield, User, Phone, Mail, Briefcase, Filter, Wallet, Package, Megaphone, CalendarDays, BarChart3 } from 'lucide-react';
+import { BarChart, CheckCircle, Clock, Trash2, Wrench, XCircle, UserCheck, UserX, Search, ToggleLeft, ToggleRight, Star, Shield, User, Phone, Mail, Briefcase, Filter, Wallet, Package, Megaphone, CalendarDays, BarChart3, MapPin, Eye, Image as ImageIcon } from 'lucide-react';
 import NotificationBell from '../components/NotificationBell';
 import { connectAsRole } from '../services/socket';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getUploadUrl } from '../config/api';
 import { useAuth } from '../context/AuthContext';
 import BoundaryConfigMap from '../components/community/BoundaryConfigMap';
+import ComplaintLocationPreview, { getValidLocation } from '../components/ComplaintLocationPreview';
 
 
 
@@ -35,6 +36,7 @@ const AdminDashboard = () => {
   const [workerFilter, setWorkerFilter] = useState('All');
   const [workerSearch, setWorkerSearch] = useState('');
   const [workerActionBusy, setWorkerActionBusy] = useState(null);
+  const [selectedComplaint, setSelectedComplaint] = useState(null);
 
   const navigate = useNavigate();
   const { logout } = useAuth();
@@ -235,8 +237,16 @@ const AdminDashboard = () => {
       });
     });
 
+    const onComplaintSync = () => {
+      fetchComplaints();
+    };
+    socket.on('complaint:updated', onComplaintSync);
+    socket.on('complaint:deleted', onComplaintSync);
+
     return () => {
       socket.off('notification:new');
+      socket.off('complaint:updated', onComplaintSync);
+      socket.off('complaint:deleted', onComplaintSync);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
@@ -433,15 +443,15 @@ const AdminDashboard = () => {
 
   const getAnalytics = () => {
     const total = complaints.length;
-    const completed = complaints.filter(c => c.status === 'Completed').length;
+    const completed = complaints.filter(c => c.status === 'Completed' || c.status === 'Closed').length;
     const pending = total - completed;
     return { total, completed, pending };
   };
 
   const filteredComplaints = complaints.filter(c => {
     if (filter === 'All') return true;
-    if (filter === 'Completed') return c.status === 'Completed';
-    return c.status !== 'Completed'; // Pending / In Progress
+    if (filter === 'Completed') return c.status === 'Completed' || c.status === 'Closed';
+    return c.status !== 'Completed' && c.status !== 'Closed'; // Pending / In Progress
   });
 
   const { total, completed, pending } = getAnalytics();
@@ -468,6 +478,15 @@ const AdminDashboard = () => {
         </div>
 
         <div className="relative z-10 flex items-center gap-3">
+          <button 
+            onClick={() => navigate('/map')}
+            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            title="Open community geographical map view"
+          >
+            <MapPin className="w-4 h-4 mr-1.5" />
+            Run Map View
+          </button>
+
           <button 
             onClick={() => navigate('/admin/finance')}
             className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
@@ -618,6 +637,49 @@ const AdminDashboard = () => {
                     </td>
                     <td className="px-6 py-4 max-w-xs">
                       <p className="truncate text-gray-700 dark:text-gray-300 transition-colors" title={c.text}>{c.text || <span className="italic text-gray-400 dark:text-gray-500">Attachment Provided</span>}</p>
+                      {c.category && (
+                        <span className="inline-block mt-1 px-2 py-0.5 bg-primary/10 text-primary rounded text-[10px] font-medium">
+                          {c.category}
+                        </span>
+                      )}
+                      {c.image && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedComplaint(c)}
+                          className="mt-2 inline-block text-left"
+                          title="View uploaded complaint image and full details"
+                        >
+                          <img
+                            src={getUploadUrl(c.image)}
+                            alt="Complaint"
+                            className="h-12 w-16 object-cover rounded-lg border border-gray-200 dark:border-gray-700 hover:opacity-90 transition-opacity"
+                            onError={(e) => {
+                              e.target.onerror = null;
+                              e.target.style.display = 'none';
+                            }}
+                          />
+                        </button>
+                      )}
+                      {getValidLocation(c.location) && (
+                        <div className="mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedComplaint(c)}
+                            className="inline-flex items-center text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-2 py-0.5 rounded-md hover:bg-emerald-100 transition-colors"
+                          >
+                            <MapPin className="w-3 h-3 mr-1" />
+                            {Number(c.location.lat).toFixed(4)}, {Number(c.location.lng).toFixed(4)}
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedComplaint(c)}
+                        className="mt-2 flex items-center text-xs font-semibold text-primary hover:underline"
+                      >
+                        <Eye className="w-3.5 h-3.5 mr-1" />
+                        View Full Details
+                      </button>
                     </td>
                     <td className="px-6 py-4">
                       <select
@@ -629,8 +691,11 @@ const AdminDashboard = () => {
                         <option value="Verified">Verified</option>
                         <option value="Assigned">Assigned</option>
                         <option value="Assigned to Worker">Assigned to Worker</option>
+                        <option value="Accepted">Accepted</option>
                         <option value="Work In Progress">WIP</option>
                         <option value="Completed">Completed</option>
+                        <option value="Closed">Closed</option>
+                        <option value="Reopened">Reopened</option>
                       </select>
                     </td>
 <td className="px-6 py-4 space-y-2">
@@ -868,7 +933,7 @@ const AdminDashboard = () => {
                       <div className="flex items-center gap-2">
                         {w.profilePhoto ? (
                           <img
-                            src={`${API_BASE_URL.replace('/api', '')}/uploads/${w.profilePhoto}`}
+                            src={getUploadUrl(w.profilePhoto)}
                             alt={w.name}
                             className="w-8 h-8 rounded-full object-cover border border-gray-200 dark:border-gray-700"
                           />
@@ -1025,6 +1090,131 @@ const AdminDashboard = () => {
         </form>
       </div>
 
+
+      {/* Complaint Full Details Modal */}
+      {selectedComplaint && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-950/80 backdrop-blur-sm"
+          onClick={() => setSelectedComplaint(null)}
+        >
+          <div
+            className="bg-white dark:bg-gray-900 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-gray-200 dark:border-gray-800 shadow-2xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-gray-200 dark:border-gray-800 pb-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="font-mono text-xs text-primary bg-primary/10 px-2 py-0.5 rounded">
+                    #{selectedComplaint.id.substring(selectedComplaint.id.length - 6)}
+                  </span>
+                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+                    {selectedComplaint.status}
+                  </span>
+                  {selectedComplaint.category && (
+                    <span className="text-xs font-medium px-2 py-0.5 rounded bg-primary/10 text-primary">
+                      {selectedComplaint.category}
+                    </span>
+                  )}
+                  {selectedComplaint.priority && (
+                    <span className="text-xs font-medium px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
+                      {selectedComplaint.priority}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white">
+                  Complaint Details — {selectedComplaint.userName} (Flat {selectedComplaint.flatNumber})
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Submitted on {new Date(selectedComplaint.date).toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedComplaint(null)}
+                className="px-3.5 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-sm font-semibold hover:bg-gray-200 dark:hover:bg-gray-700"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="bg-gray-50 dark:bg-gray-950/50 p-4 rounded-2xl border border-gray-200 dark:border-gray-800">
+              <span className="text-xs uppercase tracking-wide text-gray-500 block mb-1">Full Description</span>
+              <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">
+                {selectedComplaint.text || 'No text description provided.'}
+              </p>
+            </div>
+
+            {selectedComplaint.image && (
+              <div>
+                <span className="text-xs uppercase tracking-wide text-gray-500 flex items-center mb-2">
+                  <ImageIcon className="w-3.5 h-3.5 mr-1.5" />
+                  Uploaded Complaint Image
+                </span>
+                <a href={getUploadUrl(selectedComplaint.image)} target="_blank" rel="noreferrer" className="block">
+                  <img
+                    src={getUploadUrl(selectedComplaint.image)}
+                    alt="Complaint evidence"
+                    className="w-full max-h-96 object-contain rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950"
+                  />
+                </a>
+              </div>
+            )}
+
+            {selectedComplaint.voice && (
+              <div>
+                <span className="text-xs uppercase tracking-wide text-gray-500 block mb-2">Voice Attachment</span>
+                <audio controls className="w-full" src={getUploadUrl(selectedComplaint.voice)} />
+              </div>
+            )}
+
+            {getValidLocation(selectedComplaint.location) ? (
+              <div>
+                <span className="text-xs uppercase tracking-wide text-gray-500 flex items-center mb-2">
+                  <MapPin className="w-3.5 h-3.5 mr-1.5" />
+                  Complaint Location Map
+                </span>
+                <ComplaintLocationPreview
+                  location={selectedComplaint.location}
+                  label={`${selectedComplaint.userName} — Flat ${selectedComplaint.flatNumber}`}
+                  height="h-64"
+                />
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-950/50 border border-gray-200 dark:border-gray-800 text-xs text-gray-500">
+                No GPS location pin was attached to this complaint.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div className="bg-gray-50 dark:bg-gray-950/50 p-3 rounded-xl border border-gray-200 dark:border-gray-800">
+                <span className="text-xs uppercase tracking-wide text-gray-500 block mb-0.5">Assigned Worker</span>
+                <span className="font-medium text-gray-900 dark:text-white">{selectedComplaint.assignedWorker || 'Unassigned'}</span>
+              </div>
+              <div className="bg-gray-50 dark:bg-gray-950/50 p-3 rounded-xl border border-gray-200 dark:border-gray-800">
+                <span className="text-xs uppercase tracking-wide text-gray-500 block mb-0.5">Admin Remarks</span>
+                <span className="font-medium text-gray-900 dark:text-white">{selectedComplaint.adminRemarks || 'None'}</span>
+              </div>
+            </div>
+
+            {selectedComplaint.completion?.photos?.length > 0 && (
+              <div>
+                <span className="text-xs uppercase tracking-wide text-gray-500 block mb-2">Worker Completion Photos</span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {selectedComplaint.completion.photos.map((photo, idx) => (
+                    <a key={idx} href={getUploadUrl(photo)} target="_blank" rel="noreferrer">
+                      <img
+                        src={getUploadUrl(photo)}
+                        alt={`Completion ${idx + 1}`}
+                        className="w-full h-28 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
+                      />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   );

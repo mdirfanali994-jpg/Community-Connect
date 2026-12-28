@@ -1,8 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 
 const {
   assignWorkerToComplaint,
@@ -17,20 +14,7 @@ const {
   getComplaintTimeline,
   rateWorker
 } = require('../controllers/workerAssignmentController');
-const { persistUploadedFiles } = require('../middleware/multer');
-
-// Multer config for completion uploads
-const completionStorage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        const dir = path.join(__dirname, '..', 'uploads');
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        cb(null, dir);
-    },
-    filename: function (req, file, cb) {
-        cb(null, Date.now() + '-' + file.originalname);
-    }
-});
-const completionUpload = multer({ storage: completionStorage });
+const { completionUpload, persistUploadedFiles } = require('../middleware/multer');
 
 // Admin assigns worker to a complaint
 router.put('/api/complaints/:id/assign', assignWorkerToComplaint);

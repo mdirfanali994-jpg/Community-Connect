@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 
 import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
-import { Mic, MicOff, Image as ImageIcon, MapPin, Send, AlertCircle, CheckCircle, User, Phone, Star, ThumbsUp, RotateCcw, Clock, Calendar, Camera, Wallet, Shield, Package, Megaphone, CalendarDays, BarChart3 } from 'lucide-react';
+import { Mic, MicOff, Image as ImageIcon, MapPin, Send, AlertCircle, CheckCircle, User, Phone, Star, ThumbsUp, RotateCcw, Clock, Calendar, Camera, Wallet, Shield, Package, Megaphone, CalendarDays, BarChart3, RefreshCw } from 'lucide-react';
 import { MapContainer, Marker, useMapEvents, TileLayer } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -11,8 +11,10 @@ import 'leaflet/dist/leaflet.css';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getUploadUrl } from '../config/api';
 import { useAuth } from '../context/AuthContext';
+import { connectAsRole } from '../services/socket';
+import ComplaintLocationPreview, { getValidLocation } from '../components/ComplaintLocationPreview';
 
 
 delete L.Icon.Default.prototype._getIconUrl;
@@ -91,88 +93,159 @@ const UserDashboard = () => {
   const [user, setUser] = useState(null);
   const [complaints, setComplaints] = useState([]);
   const [text, setText] = useState('');
+  const [category, setCategory] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [location, setLocation] = useState(null);
   const [showMapModal, setShowMapModal] = useState(false);
   const [image, setImage] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [complaintsLoading, setComplaintsLoading] = useState(true);
+  const [complaintsRefreshing, setComplaintsRefreshing] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
+  const [complaintsError, setComplaintsError] = useState('');
   const [mapUrl, setMapUrl] = useState('/community-map.jpg');
   const [ratingModal, setRatingModal] = useState({ open: false, complaintId: null });
   const [workerRating, setWorkerRating] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
+  const fileInputRef = useRef(null);
+  const fetchReqIdRef = useRef(0);
   void mapUrl;
 
 
   const navigate = useNavigate();
-  const { logout } = useAuth();
+  const { user: authUser, token: authToken, logout } = useAuth();
 
 
   const recognitionRef = useRef(null);
 
-  const fetchComplaints = async (userId, communityId) => {
+  const fetchComplaints = async (userId, communityId, { silent = false } = {}) => {
+    if (!userId) {
+      setComplaintsLoading(false);
+      setComplaintsRefreshing(false);
+      return;
+    }
+    const reqId = ++fetchReqIdRef.current;
     try {
+      setComplaintsError('');
+      if (silent) {
+        setComplaintsRefreshing(true);
+      }
+      const headers = {};
+      if (communityId) {
+        headers['x-community-id'] = String(communityId);
+      }
+      const activeToken = authToken || localStorage.getItem('token');
+      if (activeToken) {
+        headers['Authorization'] = `Bearer ${activeToken}`;
+      }
       const res = await axios.get(
-        `${API_BASE_URL}/complaints?role=resident&userId=${userId}`,
-        {
-          headers: {
-            'x-community-id': communityId,
-          },
-        }
+        `${API_BASE_URL}/complaints?role=resident&userId=${encodeURIComponent(userId)}&_t=${Date.now()}`,
+        { headers }
       );
 
-      if (res.data.success) {
+      // Ignore stale out-of-order responses
+      if (reqId !== fetchReqIdRef.current) return;
+
+      if (res.data?.success && Array.isArray(res.data?.complaints)) {
         setComplaints(res.data.complaints);
+        setLastRefreshedAt(new Date());
+      } else if (res.data && res.data.success === false) {
+        setComplaintsError(res.data.message || 'Failed to load complaints.');
       }
     } catch (err) {
+      if (reqId !== fetchReqIdRef.current) return;
       console.error('Error fetching complaints', err);
+      setComplaintsError(
+        err?.response?.data?.message || 'Unable to refresh complaints right now.'
+      );
+    } finally {
+      if (reqId === fetchReqIdRef.current) {
+        setComplaintsLoading(false);
+        setComplaintsRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    const userData = localStorage.getItem('user');
+    let parsed = authUser || null;
+    if (!parsed) {
+      try {
+        const userData = localStorage.getItem('user');
+        parsed = userData ? JSON.parse(userData) : null;
+      } catch (_) {
+        parsed = null;
+      }
+    }
+
+    if (!parsed || parsed.role !== 'resident') {
+      navigate('/login');
+      return;
+    }
+
+    const uid = parsed.id || parsed._id;
+    const communityId = parsed.communityId;
+    setUser(parsed);
 
     const run = async () => {
-
-
-
-
-
-      if (!userData) {
-        navigate('/login');
-        return;
-      }
-      const parsedUser = JSON.parse(userData);
-      if (parsedUser.role !== 'resident') {
-        navigate('/login');
-        return;
-      }
-
-      setUser(parsedUser);
-
       // Society-scoped fetches
-      await fetchComplaints(parsedUser.id, parsedUser.communityId);
+      await fetchComplaints(uid, communityId);
 
-      // Map settings are global prototype right now; keep call non-blocking
-      // Keep map settings call; mapUrl is used by the modal UI
+      // Keep map settings call non-blocking
       try {
-        const mapRes = await axios.get(
-          `${API_BASE_URL}/settings/map`
-        );
+        const mapRes = await axios.get(`${API_BASE_URL}/settings/map`);
         if (mapRes?.data?.success && mapRes?.data?.mapUrl) {
           setMapUrl(mapRes.data.mapUrl);
         }
       } catch (mapErr) {
         console.error('Error fetching map settings', mapErr);
       }
-
-
-
     };
 
     run();
 
-    return () => {};
-  }, [navigate]);
+    // Auto-refresh when returning to the tab or refocusing the window
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchComplaints(uid, communityId, { silent: true });
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    // Real-time Socket.IO updates + reconnect resync
+    let socket = null;
+    const onComplaintChange = () => {
+      fetchComplaints(uid, communityId, { silent: true });
+    };
+    if (communityId && uid) {
+      socket = connectAsRole('resident', communityId);
+      socket.on('complaint:updated', onComplaintChange);
+      socket.on('complaint:deleted', onComplaintChange);
+      socket.on('connect', onComplaintChange);
+    }
+
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      if (socket) {
+        socket.off('complaint:updated', onComplaintChange);
+        socket.off('complaint:deleted', onComplaintChange);
+        socket.off('connect', onComplaintChange);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate, authUser?.id, authUser?.communityId]);
+
+  useEffect(() => {
+    if (!image) {
+      setImagePreview(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(image);
+    setImagePreview(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [image]);
 
   useEffect(() => {
     // Initialize Speech Recognition
@@ -241,43 +314,52 @@ const UserDashboard = () => {
       return;
     }
 
+    const uid = user?.id || user?._id;
     setLoading(true);
     const formData = new FormData();
     formData.append('text', text);
-    formData.append('userId', user.id);
-    formData.append('userName', user.name);
-    formData.append('flatNumber', user.flat);
+    if (category) formData.append('category', category);
+    formData.append('userId', uid);
+    formData.append('userName', user.name || user.fullName || '');
+    formData.append('flatNumber', user.flat || user.flatNumber || '');
     if (location) formData.append('location', JSON.stringify(location));
     if (image) formData.append('image', image);
 
     try {
-      const res = await axios.post(`${API_BASE_URL}/complaints`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
+      const res = await axios.post(`${API_BASE_URL}/complaints`, formData);
       if (res.data.success) {
         setText('');
+        setCategory('');
         setImage(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
         setLocation(null);
-        fetchComplaints(user.id, user.communityId);
+        if (res.data.complaint) {
+          setComplaints((prev) => [
+            res.data.complaint,
+            ...prev.filter((c) => c.id !== res.data.complaint.id),
+          ]);
+        }
+        await fetchComplaints(uid, user.communityId, { silent: true });
         alert('Complaint registered successfully!');
       }
     } catch (error) {
       console.error(error);
-      alert('Failed to submit complaint');
+      alert(error?.response?.data?.message || 'Failed to submit complaint');
     } finally {
       setLoading(false);
     }
   };
 
   const handleApproveCompletion = async (complaintId) => {
+    const uid = user?.id || user?._id;
     try {
       const res = await axios.put(
         `${API_BASE_URL}/complaints/${complaintId}/approve-completion`,
-        { userId: user.id }
+        { userId: uid }
       );
       if (res.data.success) {
         alert('✅ You have approved the completed work. Complaint is now closed.');
-        fetchComplaints(user.id, user.communityId);
+        fetchComplaints(uid, user.communityId, { silent: true });
       }
     } catch (err) {
       console.error('Error approving completion', err);
@@ -288,14 +370,15 @@ const UserDashboard = () => {
   const handleRequestRework = async (complaintId) => {
     const reason = prompt('Please describe what needs rework:');
     if (!reason) return;
+    const uid = user?.id || user?._id;
     try {
       const res = await axios.put(
         `${API_BASE_URL}/complaints/${complaintId}/request-rework`,
-        { userId: user.id, review: reason }
+        { userId: uid, review: reason }
       );
       if (res.data.success) {
         alert('Rework requested. Worker will be notified.');
-        fetchComplaints(user.id, user.communityId);
+        fetchComplaints(uid, user.communityId, { silent: true });
       }
     } catch (err) {
       console.error('Error requesting rework', err);
@@ -305,6 +388,7 @@ const UserDashboard = () => {
 
   const handleRateWorker = async () => {
     if (!ratingModal.complaintId) return;
+    const uid = user?.id || user?._id;
     try {
       const complaint = complaints.find(c => c.id === ratingModal.complaintId);
       const workerId = complaint?.assignment?.workerId || complaint?.workerDetails?.workerId;
@@ -318,7 +402,7 @@ const UserDashboard = () => {
           complaintId: ratingModal.complaintId,
           rating: workerRating,
           review: ratingComment,
-          userId: user.id
+          userId: uid
         }
       );
       alert('✅ Rating submitted successfully!');
@@ -478,6 +562,22 @@ const UserDashboard = () => {
               </button>
             </div>
 
+            <div>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full p-3 bg-gray-50 dark:bg-gray-950/50 border border-gray-200 dark:border-gray-800 rounded-xl focus:ring-2 focus:ring-primary/50 focus:border-primary text-gray-900 dark:text-gray-200 text-sm transition-all"
+              >
+                <option value="">Select Category (Optional)</option>
+                <option value="Plumbing">Plumbing</option>
+                <option value="Electrical">Electrical</option>
+                <option value="Cleaning">Cleaning</option>
+                <option value="Security">Security</option>
+                <option value="Maintenance">Maintenance</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
             <div className="relative group/textarea">
               <textarea
                 rows="4"
@@ -488,15 +588,32 @@ const UserDashboard = () => {
               />
             </div>
 
+            {imagePreview && (
+              <div className="relative rounded-xl overflow-hidden border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950/50">
+                <img src={imagePreview} alt="Complaint preview" className="w-full max-h-44 object-cover" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImage(null);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="absolute top-2 right-2 px-2 py-1 text-xs font-semibold bg-gray-900/75 text-white rounded-lg hover:bg-red-600 transition-colors"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+
             <div className="flex space-x-3">
               <label className="flex-1 flex items-center justify-center py-2.5 px-4 bg-gray-50 dark:bg-gray-950/50 border border-gray-200 dark:border-gray-800 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-700 cursor-pointer transition-all">
                 <ImageIcon className={`w-4 h-4 mr-2 ${image ? 'text-primary' : ''}`} />
                 <span className="truncate max-w-[100px]">{image ? image.name : 'Add Image'}</span>
                 <input 
+                  ref={fileInputRef}
                   type="file" 
                   accept="image/*" 
                   className="hidden" 
-                  onChange={(e) => setImage(e.target.files[0])}
+                  onChange={(e) => setImage(e.target.files[0] || null)}
                 />
               </label>
 
@@ -527,27 +644,69 @@ const UserDashboard = () => {
 
         {/* My Complaints List */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center mb-4">
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-white transition-colors">My Complaints</h2>
-            <div className="ml-3 px-2.5 py-0.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-full text-xs font-medium text-gray-600 dark:text-gray-400 transition-colors">{complaints.length}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center">
+              <h2 className="text-xl font-semibold text-gray-900 dark:text-white transition-colors">My Complaints</h2>
+              <div className="ml-3 px-2.5 py-0.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-full text-xs font-medium text-gray-600 dark:text-gray-400 transition-colors">{complaints.length}</div>
+              {lastRefreshedAt && (
+                <span className="ml-3 text-[11px] text-gray-400 dark:text-gray-500 hidden sm:inline">
+                  Updated {lastRefreshedAt.toLocaleTimeString()}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchComplaints(user?.id || user?._id, user?.communityId, { silent: true })}
+              disabled={complaintsRefreshing || complaintsLoading}
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-colors disabled:opacity-60 ${
+                complaintsError
+                  ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100'
+                  : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-primary/40 hover:text-primary'
+              }`}
+              title="Refresh complaints"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${complaintsRefreshing || complaintsLoading ? 'animate-spin' : ''}`} />
+              {complaintsRefreshing ? 'Refreshing...' : complaintsError ? 'Retry Refresh' : 'Refresh'}
+            </button>
           </div>
-          
-          {complaints.length === 0 ? (
+
+          {complaintsError && (
+            <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 rounded-2xl text-sm flex items-center justify-between gap-3">
+              <span>{complaintsError}</span>
+            </div>
+          )}
+
+          {complaintsLoading && complaints.length === 0 ? (
+            <div className="bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-10 rounded-3xl border border-gray-200 dark:border-gray-800 text-center flex flex-col items-center justify-center min-h-[300px] transition-colors">
+              <p className="text-gray-600 dark:text-gray-400 font-medium animate-pulse">Loading your complaints...</p>
+            </div>
+          ) : complaints.length === 0 ? (
             <div className="bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-10 rounded-3xl border border-gray-200 dark:border-gray-800 text-center flex flex-col items-center justify-center min-h-[300px] transition-colors">
               <div className="w-16 h-16 bg-gray-50 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4 transition-colors">
                 <CheckCircle className="w-8 h-8 text-gray-400 dark:text-gray-600 transition-colors" />
               </div>
-              <p className="text-gray-600 dark:text-gray-400 font-medium transition-colors">You haven't registered any complaints yet.</p>
-              <p className="text-gray-500 dark:text-gray-600 text-sm mt-2 transition-colors">All caught up! Community is running smooth.</p>
+              <p className="text-gray-600 dark:text-gray-400 font-medium transition-colors">
+                {complaintsError ? 'Could not retrieve complaints right now.' : "You haven't registered any complaints yet."}
+              </p>
+              <p className="text-gray-500 dark:text-gray-600 text-sm mt-2 transition-colors">
+                {complaintsError ? 'Please click Retry Refresh above.' : 'All caught up! Community is running smooth.'}
+              </p>
             </div>
           ) : (
             complaints.map(complaint => (
               <div key={complaint.id} className="bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl border border-gray-200 dark:border-gray-800 hover:border-primary/20 dark:hover:border-gray-700 transition-colors">
                 <div className="flex justify-between items-start mb-4">
                   <div>
-                    <span className="text-xs font-semibold text-primary tracking-wider uppercase mb-1 block">
-                      ID: #{complaint.id.substring(complaint.id.length - 6)} • {new Date(complaint.date).toLocaleDateString()}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <span className="text-xs font-semibold text-primary tracking-wider uppercase">
+                        ID: #{complaint.id.substring(complaint.id.length - 6)} • {new Date(complaint.date).toLocaleDateString()}
+                      </span>
+                      {complaint.category && (
+                        <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-medium">
+                          {complaint.category}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-gray-900 dark:text-gray-200 font-medium text-lg transition-colors">{complaint.text || <span className="text-gray-400 dark:text-gray-500 italic">No text provided (Image/Voice attached)</span>}</p>
                   </div>
                   <span className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
@@ -560,6 +719,39 @@ const UserDashboard = () => {
                     {complaint.status}
                   </span>
                 </div>
+
+                {/* Uploaded Complaint Image */}
+                {complaint.image && (
+                  <div className="mt-4">
+                    <a
+                      href={getUploadUrl(complaint.image)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950/50"
+                    >
+                      <img
+                        src={getUploadUrl(complaint.image)}
+                        alt="Complaint attachment"
+                        className="w-full max-h-64 object-cover"
+                        onError={(e) => {
+                          e.target.onerror = null;
+                          e.target.style.display = 'none';
+                        }}
+                      />
+                    </a>
+                  </div>
+                )}
+
+                {/* Complaint Location Preview */}
+                {getValidLocation(complaint.location) && (
+                  <div className="mt-4">
+                    <ComplaintLocationPreview
+                      location={complaint.location}
+                      label={`Complaint #${complaint.id.substring(complaint.id.length - 6)}`}
+                      height="h-44"
+                    />
+                  </div>
+                )}
 
                 {/* Progress Bar */}
                 <div className="mt-6 relative bg-gray-50 dark:bg-gray-950 p-4 rounded-2xl border border-gray-200/50 dark:border-gray-800/50 transition-colors">
@@ -587,9 +779,9 @@ const UserDashboard = () => {
                       Assigned Worker
                     </h4>
                     <div className="flex items-center gap-3 bg-gray-50 dark:bg-gray-950/50 p-3 rounded-xl border border-gray-200/50 dark:border-gray-800/50">
-                      {(complaint.workerDetails?.profilePhoto || complaint.completion?.workerPhoto) ? (
+                      {(complaint.workerDetails?.photo || complaint.workerDetails?.profilePhoto || complaint.completion?.workerPhoto) ? (
                         <img
-                          src={`${API_BASE_URL.replace('/api', '')}/uploads/${complaint.workerDetails?.profilePhoto || complaint.completion?.workerPhoto}`}
+                          src={getUploadUrl(complaint.workerDetails?.photo || complaint.workerDetails?.profilePhoto || complaint.completion?.workerPhoto)}
                           alt={complaint.assignedWorker}
                           className="w-10 h-10 rounded-full object-cover border border-gray-200 dark:border-gray-700"
                         />
@@ -603,10 +795,10 @@ const UserDashboard = () => {
                         {complaint.workerDetails?.profession && (
                           <span className="text-xs text-gray-500">{complaint.workerDetails.profession}</span>
                         )}
-                        {complaint.workerDetails?.mobileNumber && (
+                        {(complaint.workerDetails?.phone || complaint.workerDetails?.mobileNumber) && (
                           <div className="flex items-center text-xs text-gray-500 mt-0.5">
                             <Phone className="w-3 h-3 mr-1" />
-                            {complaint.workerDetails.mobileNumber}
+                            {complaint.workerDetails.phone || complaint.workerDetails.mobileNumber}
                           </div>
                         )}
                       </div>
@@ -615,7 +807,7 @@ const UserDashboard = () => {
                 )}
 
                 {/* Completion Images & Action Buttons */}
-                {complaint.status === 'Completed' && (
+                {(complaint.status === 'Completed' || complaint.status === 'Closed') && (
                   <div className="mt-4 pt-4 border-t border-gray-100 dark:border-gray-800">
                     <h4 className="text-sm font-semibold text-gray-900 dark:text-white mb-3 flex items-center">
                       <Camera className="w-4 h-4 mr-1.5 text-green-500" />
@@ -626,7 +818,7 @@ const UserDashboard = () => {
                         {complaint.completion.photos.map((img, idx) => (
                           <img
                             key={idx}
-                            src={`${API_BASE_URL.replace('/api', '')}/uploads/${img}`}
+                            src={getUploadUrl(img)}
                             alt={`Completion ${idx + 1}`}
                             className="w-full h-24 object-cover rounded-xl border border-gray-200 dark:border-gray-700"
                           />
@@ -643,22 +835,24 @@ const UserDashboard = () => {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        onClick={() => handleApproveCompletion(complaint.id)}
-                        className="flex items-center px-4 py-2.5 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-800 rounded-xl text-sm font-semibold transition-all"
-                      >
-                        <ThumbsUp className="w-4 h-4 mr-2" />
-                        Approve Completion
-                      </button>
-                      <button
-                        onClick={() => handleRequestRework(complaint.id)}
-                        className="flex items-center px-4 py-2.5 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-sm font-semibold transition-all"
-                      >
-                        <RotateCcw className="w-4 h-4 mr-2" />
-                        Request Rework
-                      </button>
-                    </div>
+                    {complaint.status === 'Completed' && (
+                      <div className="flex flex-wrap gap-3">
+                        <button
+                          onClick={() => handleApproveCompletion(complaint.id)}
+                          className="flex items-center px-4 py-2.5 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-800 rounded-xl text-sm font-semibold transition-all"
+                        >
+                          <ThumbsUp className="w-4 h-4 mr-2" />
+                          Approve Completion
+                        </button>
+                        <button
+                          onClick={() => handleRequestRework(complaint.id)}
+                          className="flex items-center px-4 py-2.5 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-sm font-semibold transition-all"
+                        >
+                          <RotateCcw className="w-4 h-4 mr-2" />
+                          Request Rework
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -774,13 +968,15 @@ const UserDashboard = () => {
               >
                 <TileLayer
                   attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                  url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                 />
                 <LocationSelector location={location} setLocation={setLocation} />
               </MapContainer>
             </div>
             <div className="p-3 bg-gray-50 dark:bg-gray-950/50 border-t border-gray-200 dark:border-gray-800 text-center text-sm font-medium text-gray-500 dark:text-gray-400">
-              {location ? 'Location selected! Click "Close & Save" when done.' : 'Click anywhere on the map to drop a pin.'}
+              {location
+                ? `Location selected (${location.lat.toFixed(5)}, ${location.lng.toFixed(5)})! Click "Close & Save" when done.`
+                : 'Click anywhere on the map to drop a pin.'}
             </div>
           </div>
         </div>

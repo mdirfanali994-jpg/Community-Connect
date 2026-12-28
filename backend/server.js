@@ -19,10 +19,27 @@ app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // MongoDB fallback: serve files from DB if not on disk (survives Render restarts)
-const { getFileFromMongo, persistUploadedFiles } = require('./middleware/multer');
+const {
+  upload,
+  complaintUpload,
+  uploadsDir,
+  getFileFromMongo,
+  deleteFileFromMongo,
+  persistUploadedFiles,
+} = require('./middleware/multer');
+
 app.use('/uploads', async (req, res, next) => {
-  const filename = req.path.replace(/^\//, '');
-  if (!filename) return next();
+  const rawPath = req.path.replace(/^\/+/, '');
+  if (!rawPath) return next();
+  let filename = rawPath;
+  try {
+    filename = decodeURIComponent(rawPath);
+  } catch (_) {
+    return res.status(400).json({ success: false, message: 'Invalid filename encoding' });
+  }
+  if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+    return res.status(400).json({ success: false, message: 'Invalid filename' });
+  }
   try {
     const fileDoc = await getFileFromMongo(filename);
     if (fileDoc && fileDoc.data) {
@@ -35,22 +52,9 @@ app.use('/uploads', async (req, res, next) => {
 });
 
 // Ensure uploads directory exists
-if (!fs.existsSync(path.join(__dirname, 'uploads'))) {
-    fs.mkdirSync(path.join(__dirname, 'uploads'));
+if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
 }
-
-// Storage for multer
-
-
-const storage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        cb(null, 'uploads/');
-    },
-    filename: function (req, file, cb) {
-        cb(null, Date.now() + '-' + file.originalname);
-    }
-});
-const upload = multer({ storage: storage });
 
 // In-memory data store for Prototype (fallback when MongoDB is not connected)
 const users = [
@@ -154,8 +158,15 @@ app.use(authRoutes);
 
 const MONGODB_URI = process.env.MONGODB_URI;
 let mongoConnected = false;
-let mongoConnectionAttempted = false;
 let mongodServer = null;
+
+mongoose.connection.on('connected', () => {
+    mongoConnected = true;
+});
+
+mongoose.connection.on('disconnected', () => {
+    mongoConnected = false;
+});
 
 async function startMongo() {
     if (!MONGODB_URI) {
@@ -167,15 +178,18 @@ async function startMongo() {
     try {
         await mongoose.connect(MONGODB_URI, {
             autoIndex: true,
-            serverSelectionTimeoutMS: 3000,
-            connectTimeoutMS: 3000,
+            serverSelectionTimeoutMS: 10000,
+            connectTimeoutMS: 10000,
         });
         mongoConnected = true;
-        console.log('MongoDB connected to:', MONGODB_URI);
+        console.log('MongoDB connected to database:', mongoose.connection.name);
     } catch (err) {
+        mongoConnected = false;
         console.error('MongoDB connection error:', err.message);
-        console.log('Falling back to mongodb-memory-server...');
-        await startMemoryMongo();
+        if (process.env.ALLOW_MEMORY_MONGO_FALLBACK === 'true') {
+            console.log('Falling back to mongodb-memory-server...');
+            await startMemoryMongo();
+        }
     }
 }
 
@@ -199,19 +213,38 @@ async function startMemoryMongo() {
 }
 
 // Start MongoDB connection
-startMongo();
+const mongoReadyPromise = startMongo();
 
-const ensureMongoConnected = (req, res, next) => {
-    if (!mongoConnected) {
-        return res.status(500).json({ success: false, message: 'MongoDB not connected' });
+const ensureMongoConnected = async (req, res, next) => {
+    if (mongoose.connection.readyState !== 1) {
+        try {
+            await mongoReadyPromise;
+        } catch (_) {}
     }
+    if (mongoose.connection.readyState !== 1) {
+        mongoConnected = false;
+        return res.status(503).json({ success: false, message: 'MongoDB not connected' });
+    }
+    mongoConnected = true;
     next();
 };
 
 // Login API (DB-backed for newly onboarded users; fallback to in-memory demo users)
 const CommunityUser = require('./models/CommunityUser');
 const Worker = require('./models/Worker');
-const { createSession } = require('./services/authService');
+const { createSession, verifySession } = require('./services/authService');
+
+function isValidObjectId(v) {
+    return !!v && /^[a-fA-F0-9]{24}$/.test(String(v));
+}
+
+function getBearerSession(req) {
+    const authHeader = req.headers['authorization'];
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+        return verifySession(authHeader.slice(7).trim());
+    }
+    return null;
+}
 
 app.post('/api/login', async (req, res) => {
     try {
@@ -221,20 +254,14 @@ app.post('/api/login', async (req, res) => {
         }
 
         const normalizedEmail = String(email).toLowerCase().trim();
-        console.log("========== LOGIN REQUEST ==========");
-        console.log("EMAIL RECEIVED:", normalizedEmail);
-        console.log("PASSWORD RECEIVED:", password);
-         
+
         // PRIORITY 1: If MongoDB is connected, query DB first
         if (mongoConnected) {
             // Check CommunityUser collection (admin, resident, onboarded worker)
             const dbUser = await CommunityUser.findOne({ email: normalizedEmail }).lean();
-            console.log("DB USER FOUND:", dbUser);
             if (dbUser) {
                 const bcrypt = require('bcryptjs');
-                console.log("HASH FROM DB:", dbUser.password);
                 const ok = await bcrypt.compare(password, dbUser.password);
-                console.log("PASSWORD MATCH:", ok);
                 if (!ok) {
                     return res.status(401).json({ success: false, message: 'Invalid credentials' });
                 }
@@ -363,27 +390,39 @@ app.post('/api/login', async (req, res) => {
 app.post(
     '/api/complaints',
     ensureMongoConnected,
-    upload.fields([{ name: 'image', maxCount: 1 }, { name: 'voice', maxCount: 1 }]),
+    complaintUpload.fields([{ name: 'image', maxCount: 1 }, { name: 'voice', maxCount: 1 }]),
     persistUploadedFiles,
     async (req, res) => {
         try {
-    const { text, userId, userName, flatNumber, location } = req.body;
+            const { text, userId, userName, flatNumber, location, category, priority } = req.body;
 
-            // Tenant isolation: never trust frontend-sent communityId.
-            // This backend currently has no JWT middleware; it relies on req.query/req.body userId.
-            // We will strictly derive communityId from CommunityUser below.
+            const session = getBearerSession(req);
+            if (req.headers['authorization'] && !session) {
+                return res.status(401).json({ success: false, message: 'Invalid or expired session' });
+            }
+            if (session && session.role !== 'resident') {
+                return res.status(403).json({ success: false, message: 'Forbidden: only residents can submit complaints' });
+            }
 
-            // Derive communityId from logged-in user on the backend (from DB)
-            // NOTE: CommunityUser._id is a MongoDB ObjectId (not numeric)
+            const effectiveUserId = session?.id || (userId ? String(userId).trim() : null);
+            if (!effectiveUserId || !isValidObjectId(effectiveUserId)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            if (session && userId && String(userId).trim() !== String(session.id)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: user identity mismatch' });
+            }
+
+            // Derive communityId strictly from CommunityUser on the backend
             const userDoc = await CommunityUser.findOne({
-                _id: userId,
-                role: 'resident'
+                _id: effectiveUserId,
+                role: 'resident',
+                isActive: true,
+                status: { $ne: 'rejected' }
             }).lean();
 
             const derivedCommunityId = userDoc?.communityId?.toString?.() || null;
 
             // Hard requirement: never allow creation without a valid communityId.
-            // Prevents legacy/null docs from being queried across tenants.
             if (!derivedCommunityId) {
                 return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
             }
@@ -391,257 +430,413 @@ app.post(
             const imageFile = req.files?.image?.[0]?.filename || null;
             const voiceFile = req.files?.voice?.[0]?.filename || null;
 
+            if (!String(text || '').trim() && !imageFile && !voiceFile) {
+                return res.status(400).json({ success: false, message: 'Please provide text, an image, or voice recording for your complaint.' });
+            }
 
-    const newComplaint = {
+            let parsedLocation = null;
+            if (location) {
+                try {
+                    const locObj = typeof location === 'string' ? JSON.parse(location) : location;
+                    if (locObj && Number.isFinite(Number(locObj.lat)) && Number.isFinite(Number(locObj.lng))) {
+                        parsedLocation = { lat: Number(locObj.lat), lng: Number(locObj.lng) };
+                    }
+                } catch (_) {
+                    return res.status(400).json({ success: false, message: 'Invalid location format' });
+                }
+            }
+
+            const allowedPriorities = ['Low', 'Medium', 'High', 'Urgent'];
+            const validPriority = allowedPriorities.includes(priority) ? priority : 'Medium';
+            const nowISO = new Date().toISOString();
+
+            const newComplaint = {
                 id: Date.now().toString(),
                 communityId: derivedCommunityId,
-                userId: parseInt(userId),
-                residentId: userId,
-                userName,
-                flatNumber,
-                text,
+                userId: String(userDoc._id),
+                residentId: String(userDoc._id),
+                userName: String(userName || userDoc.fullName || '').trim() || 'Resident',
+                flatNumber: String(flatNumber || userDoc.flatNumber || '').trim() || '-',
+                text: String(text || '').trim(),
+                category: category ? String(category).trim() : '',
+                priority: validPriority,
                 image: imageFile,
                 voice: voiceFile,
-                location: location ? JSON.parse(location) : null,
-                status: 'Submitted', // Submitted, Verified, Assigned to Worker, Work In Progress, Completed
+                location: parsedLocation,
+                status: 'Submitted',
                 assignedWorker: null,
                 expectedCompletionDate: null,
                 adminRemarks: '',
-                // Backward compatible: existing UI uses `date`; also populate `createdAt` for tenant validation.
-                date: new Date().toISOString(),
-                createdAt: new Date().toISOString()
+                timeline: { submitted: nowISO },
+                date: nowISO,
+                createdAt: nowISO
             };
 
             const saved = await Complaint.create(newComplaint);
+            const savedObj = saved.toObject ? saved.toObject() : saved;
 
             // Create a role-based notification for Admins and emit via Socket.IO (real-time).
-            // Note: we keep complaint REST behavior unchanged.
             try {
-                const notification = await createComplaintSubmittedNotification({ complaint: saved.toObject ? saved.toObject() : saved });
-                console.log('✅ [notification] created:', {
-                    notificationId: notification?._id || notification?.id,
-                    targetRole: notification?.targetRole
-                });
-                const communityId = notification?.communityId ? String(notification.communityId) : null;
-                const room = communityId ? `admin:${communityId}` : 'admin:unknown';
-                console.log("📤 [socket] emitting notification:new to room", room);
-                io.to(room).emit('notification:new', notification);
-
+                const notification = await createComplaintSubmittedNotification({ complaint: savedObj });
+                const communityId = notification?.communityId ? String(notification.communityId) : derivedCommunityId;
+                const adminRoom = communityId ? `admin:${communityId}` : 'admin:unknown';
+                io.to(adminRoom).emit('notification:new', notification);
+                io.to(adminRoom).emit('complaint:updated', savedObj);
+                if (communityId) {
+                    io.to(`resident:${communityId}`).emit('complaint:updated', savedObj);
+                }
             } catch (notifyErr) {
                 console.error('Notification emit error:', notifyErr);
             }
 
-
-            res.status(201).json({ success: true, complaint: saved.toObject() });
+            return res.status(201).json({ success: true, complaint: savedObj });
         } catch (error) {
-             console.error("FULL ERROR:");
-             console.error(error);
-
-
-             res.status(500).json({
-             success: false,
-             message: error.message,
-             stack: error.stack
-    });
-}
+            console.error('POST /api/complaints error:', error);
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to submit complaint'
+            });
         }
-    
+    }
 );
+
+// Public Transparency Hub API (community-scoped for authenticated users)
+app.get('/api/complaints/public', ensureMongoConnected, async (req, res) => {
+    try {
+        const session = getBearerSession(req);
+        if (req.headers['authorization'] && !session) {
+            return res.status(401).json({ success: false, message: 'Invalid or expired session' });
+        }
+
+        let scopeCommunityId = null;
+
+        if (session?.communityId && isValidObjectId(session.communityId)) {
+            scopeCommunityId = String(session.communityId);
+        } else {
+            const xCommunityId = req.headers['x-community-id'];
+            const xAdminId = req.headers['x-admin-id'];
+            const queryUserId = req.query.userId ? String(req.query.userId).trim() : null;
+            const queryRole = req.query.role ? String(req.query.role).trim() : null;
+
+            if (xAdminId && xCommunityId && isValidObjectId(xAdminId) && isValidObjectId(xCommunityId)) {
+                const admin = await CommunityUser.findOne({ _id: xAdminId, role: 'admin', communityId: xCommunityId }).lean();
+                scopeCommunityId = admin?.communityId?.toString?.() || null;
+            } else if (queryUserId && isValidObjectId(queryUserId)) {
+                if (queryRole === 'worker') {
+                    const workerDoc = await Worker.findOne({ _id: queryUserId, isActive: true }).lean();
+                    scopeCommunityId = workerDoc?.communityId?.toString?.() || workerDoc?.societyId || null;
+                } else {
+                    const userDoc = await CommunityUser.findOne({
+                        _id: queryUserId,
+                        isActive: { $ne: false },
+                        status: { $ne: 'rejected' }
+                    }).lean();
+                    scopeCommunityId = userDoc?.communityId?.toString?.() || null;
+                }
+            }
+        }
+
+        if (!scopeCommunityId) {
+            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+        }
+
+        const complaints = await Complaint.find(
+            { communityId: scopeCommunityId },
+            {
+                id: 1,
+                flatNumber: 1,
+                text: 1,
+                category: 1,
+                priority: 1,
+                image: 1,
+                voice: 1,
+                location: 1,
+                status: 1,
+                assignedWorker: 1,
+                adminRemarks: 1,
+                date: 1,
+                createdAt: 1,
+                timeline: 1,
+                completion: 1,
+            }
+        )
+            .sort({ createdAt: -1, date: -1 })
+            .lean();
+
+        return res.json({ success: true, complaints });
+    } catch (err) {
+        console.error('GET /api/complaints/public error:', err);
+        return res.status(500).json({ success: false, message: 'Server error retrieving transparency hub complaints' });
+    }
+});
 
 // Get Complaints API (community-scoped)
 app.get('/api/complaints', ensureMongoConnected, async (req, res) => {
-    const { userId, role } = req.query;
-
-    let query = {};
-    let scopeCommunityId = null;
-
-    if (role === 'user' || role === 'resident') {
-        if (!userId) {
-            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+    try {
+        const session = getBearerSession(req);
+        if (req.headers['authorization'] && !session) {
+            return res.status(401).json({ success: false, message: 'Invalid or expired session' });
         }
-        // Look up the resident's community. Use try/catch because userId may be
-        // a numeric string (from demo users like "1") which is not a valid ObjectId.
-        try {
-            const userDoc = await CommunityUser.findOne({ _id: userId, role: 'resident' }).lean();
-            scopeCommunityId = userDoc?.communityId?.toString?.() || null;
-        } catch (lookupErr) {
-            scopeCommunityId = null;
-        }
-        if (!scopeCommunityId) {
-            // Fallback (demo users like { id: 1 } have no communityId).
-            // Query by userId only, without community scoping.
+
+        const requestedRole = req.query.role || session?.role;
+        const requestedUserId = req.query.userId || (requestedRole !== 'admin' ? session?.id : null);
+
+        let query = {};
+        let scopeCommunityId = null;
+
+        if (requestedRole === 'user' || requestedRole === 'resident') {
+            if (!requestedUserId) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            if (session && session.role === 'resident' && String(requestedUserId) !== String(session.id)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: resident ownership mismatch' });
+            }
+
+            const uidStr = String(requestedUserId).trim();
+            if (isValidObjectId(uidStr)) {
+                const userDoc = await CommunityUser.findOne({
+                    _id: uidStr,
+                    role: 'resident',
+                    isActive: { $ne: false },
+                    status: { $ne: 'rejected' }
+                }).lean();
+                scopeCommunityId = userDoc?.communityId?.toString?.() || null;
+                if (!scopeCommunityId) {
+                    return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+                }
+                const residentOr = [
+                    { residentId: uidStr },
+                    { userId: uidStr },
+                    { userId: new mongoose.Types.ObjectId(uidStr) }
+                ];
+                const parsedPrefix = parseInt(uidStr, 10);
+                if (Number.isFinite(parsedPrefix) && userDoc.fullName && userDoc.flatNumber) {
+                    residentOr.push({
+                        residentId: null,
+                        userId: parsedPrefix,
+                        userName: userDoc.fullName,
+                        flatNumber: userDoc.flatNumber
+                    });
+                }
+                query = {
+                    communityId: scopeCommunityId,
+                    $or: residentOr
+                };
+            } else if (/^\d+$/.test(uidStr)) {
+                // Demo fallback only for purely numeric prototype IDs
+                const numericId = Number(uidStr);
+                query = {
+                    $or: [
+                        { userId: numericId },
+                        { userId: uidStr },
+                        { residentId: uidStr }
+                    ]
+                };
+            } else {
+                return res.status(403).json({ success: false, message: 'Forbidden: invalid user identity' });
+            }
+        } else if (requestedRole === 'worker') {
+            const widStr = String(requestedUserId || session?.workerId || session?.id || '').trim();
+            if (!widStr || !isValidObjectId(widStr)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            if (session && session.role === 'worker' && widStr !== String(session.workerId || session.id)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
+            }
+            const workerDoc = await Worker.findOne({ _id: widStr, isActive: true }).lean();
+            scopeCommunityId = workerDoc?.communityId?.toString?.() || workerDoc?.societyId || null;
+            if (!scopeCommunityId) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            const workerOr = [{ 'assignment.workerId': widStr }];
+            if (workerDoc?.name) {
+                workerOr.push({ assignedWorker: workerDoc.name });
+            }
             query = {
-                $or: [
-                    { userId: parseInt(userId) },
-                    { userId: userId },
-                    { residentId: userId }
-                ]
+                communityId: scopeCommunityId,
+                $or: workerOr
             };
-            const filteredComplaints = await Complaint.find(query).sort({ date: -1 }).lean();
-            return res.json({ success: true, complaints: filteredComplaints });
+        } else {
+            // Admin: validate identity via headers or Bearer token
+            let xAdminId = req.headers['x-admin-id'];
+            let xCommunityId = req.headers['x-community-id'];
+            if ((!xAdminId || !xCommunityId) && session && session.role === 'admin') {
+                xAdminId = xAdminId || session.id;
+                xCommunityId = xCommunityId || session.communityId;
+            }
+            if (!xAdminId || !xCommunityId || !isValidObjectId(xAdminId) || !isValidObjectId(xCommunityId)) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            const admin = await CommunityUser.findOne({ _id: xAdminId, role: 'admin', communityId: xCommunityId }).lean();
+            scopeCommunityId = admin?.communityId?.toString?.() || null;
+            if (!scopeCommunityId) {
+                return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+            }
+            query = { communityId: scopeCommunityId };
         }
-        // Query by both numeric userId (legacy) and string residentId (current)
-        const parsedUserId = parseInt(userId);
-        query = {
-            communityId: scopeCommunityId,
-            $or: [
-                { userId: parsedUserId },
-                { userId: userId },
-                { residentId: userId }
-            ]
-        };
-    } else if (role === 'worker') {
-        if (!userId) {
-            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-        }
-        const workerDoc = await Worker.findOne({ _id: String(userId), isActive: true }).lean();
-        scopeCommunityId = workerDoc?.communityId?.toString?.() || null;
-        if (!scopeCommunityId) {
-            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-        }
-        query = {
-            communityId: scopeCommunityId,
-            $or: [
-                { 'assignment.workerId': String(userId) },
-                { assignedWorker: workerDoc?.name || null }
-            ],
-            status: { $ne: 'Completed' }
-        };
-    } else {
-        // Admin: validate identity via headers
-        const xAdminId = req.headers['x-admin-id'];
-        const xCommunityId = req.headers['x-community-id'];
-        if (!xAdminId || !xCommunityId) {
-            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-        }
-        const admin = await CommunityUser.findOne({ _id: xAdminId, role: 'admin', communityId: xCommunityId }).lean();
-        scopeCommunityId = admin?.communityId?.toString?.() || null;
-        if (!scopeCommunityId) {
-            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-        }
-        query = { communityId: scopeCommunityId };
-    }
 
-    const filteredComplaints = await Complaint.find(query).sort({ date: -1 }).lean();
-    return res.json({ success: true, complaints: filteredComplaints });
+        const filteredComplaints = await Complaint.find(query).sort({ createdAt: -1, date: -1 }).lean();
+        return res.json({ success: true, complaints: filteredComplaints });
+    } catch (err) {
+        console.error('GET /api/complaints error:', err);
+        return res.status(500).json({ success: false, message: 'Server error retrieving complaints' });
+    }
 });
 
-
-// Update Complaint Status API (Admin/Worker) - community-scoped
+// Update Complaint Status API (Admin or assigned Worker) - community-scoped
 app.put('/api/complaints/:id', ensureMongoConnected, async (req, res) => {
-    const { id } = req.params;
-    const { status, assignedWorker, adminRemarks, expectedCompletionDate } = req.body;
+    try {
+        const { id } = req.params;
+        const { status, assignedWorker, adminRemarks, expectedCompletionDate } = req.body;
 
-    // Derive requester community strictly from identity, never from frontend.
-    const xAdminId = req.headers['x-admin-id'];
-    const xCommunityId = req.headers['x-community-id'];
-
-    let scopeCommunityId = null;
-
-    // Admin scope
-    if (xAdminId && xCommunityId) {
-        const admin = await CommunityUser.findOne({
-            _id: xAdminId,
-            role: 'admin',
-            communityId: xCommunityId
-        }).lean();
-        scopeCommunityId = admin?.communityId?.toString?.() || null;
-    }
-
-    // Resident/worker legacy scope
-    if (!scopeCommunityId) {
-        const candidateUserId = req.query?.userId || req.body?.userId;
-        const role = req.query?.role || req.body?.role;
-        if (candidateUserId && role === 'resident') {
-            const userDoc = await CommunityUser.findOne({ _id: candidateUserId, role: 'resident' }).lean();
-            scopeCommunityId = userDoc?.communityId?.toString?.() || null;
-        } else if (candidateUserId && role === 'worker') {
-            const workerDoc = await Worker.findOne({ _id: String(candidateUserId) }).lean();
-            scopeCommunityId = workerDoc?.communityId?.toString?.() || null;
+        const session = getBearerSession(req);
+        if (req.headers['authorization'] && !session) {
+            return res.status(401).json({ success: false, message: 'Invalid or expired session' });
         }
-    }
 
+        let xAdminId = req.headers['x-admin-id'];
+        let xCommunityId = req.headers['x-community-id'];
+        if ((!xAdminId || !xCommunityId) && session && session.role === 'admin') {
+            xAdminId = xAdminId || session.id;
+            xCommunityId = xCommunityId || session.communityId;
+        }
 
-    if (!scopeCommunityId) {
+        let scopeCommunityId = null;
+        let callerRole = null;
+        let callerWorkerId = null;
+
+        // Admin scope
+        if (xAdminId && xCommunityId && isValidObjectId(xAdminId) && isValidObjectId(xCommunityId)) {
+            const admin = await CommunityUser.findOne({
+                _id: xAdminId,
+                role: 'admin',
+                communityId: xCommunityId
+            }).lean();
+            if (admin) {
+                scopeCommunityId = admin.communityId.toString();
+                callerRole = 'admin';
+            }
+        }
+
+        // Worker scope (restricted to complaints assigned to them, status updates only)
+        if (!scopeCommunityId) {
+            const candidateWorkerId = session?.role === 'worker'
+                ? (session.workerId || session.id)
+                : (req.query?.workerId || req.body?.workerId || ((req.query?.role || req.body?.role) === 'worker' ? (req.query?.userId || req.body?.userId) : null));
+            if (candidateWorkerId && isValidObjectId(candidateWorkerId)) {
+                const workerDoc = await Worker.findOne({ _id: String(candidateWorkerId), isActive: true }).lean();
+                if (workerDoc) {
+                    scopeCommunityId = workerDoc.communityId?.toString?.() || workerDoc.societyId || null;
+                    callerRole = 'worker';
+                    callerWorkerId = String(workerDoc._id);
+                }
+            }
+        }
+
+        if (!scopeCommunityId) {
+            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+        }
+
+        const update = {};
+        if (status) {
+            update.status = status;
+            const nowISO = new Date().toISOString();
+            if (status === 'Verified') update['timeline.verified'] = nowISO;
+            if (status === 'Completed') update['timeline.completed'] = nowISO;
+        }
+        if (callerRole === 'admin') {
+            if (assignedWorker !== undefined) {
+                update.assignedWorker = assignedWorker;
+                if (!assignedWorker) {
+                    update['assignment.workerId'] = null;
+                    update['assignment.assignmentStatus'] = null;
+                    update.workerDetails = { workerId: null, name: '', photo: '', phone: '', skills: [] };
+                }
+            }
+            if (adminRemarks !== undefined) update.adminRemarks = adminRemarks;
+            if (expectedCompletionDate !== undefined) update.expectedCompletionDate = expectedCompletionDate;
+        }
+
+        const filter = { id, communityId: scopeCommunityId };
+        if (callerRole === 'worker') {
+            filter['assignment.workerId'] = callerWorkerId;
+        }
+
+        const updated = await Complaint.findOneAndUpdate(
+            filter,
+            update,
+            { new: true, lean: true }
+        );
+
+        if (updated) {
+            io.to(`admin:${scopeCommunityId}`).emit('complaint:updated', updated);
+            io.to(`resident:${scopeCommunityId}`).emit('complaint:updated', updated);
+            io.to(`worker:${scopeCommunityId}`).emit('complaint:updated', updated);
+            return res.json({ success: true, complaint: updated });
+        }
+
         return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-    }
-
-    const update = {};
-    if (status) update.status = status;
-    if (assignedWorker !== undefined) update.assignedWorker = assignedWorker;
-    if (adminRemarks !== undefined) update.adminRemarks = adminRemarks;
-    if (expectedCompletionDate !== undefined) update.expectedCompletionDate = expectedCompletionDate;
-
-    const updated = await Complaint.findOneAndUpdate(
-        { id, communityId: scopeCommunityId },
-        update,
-        { new: true, lean: true }
-    );
-
-    if (updated) {
-        res.json({ success: true, complaint: updated });
-    } else {
-        // Do not leak existence across communities
-        res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+    } catch (err) {
+        console.error('PUT /api/complaints/:id error:', err);
+        return res.status(500).json({ success: false, message: 'Server error updating complaint' });
     }
 });
 
 // Delete Complaint API (Admin only)
 app.delete('/api/complaints/:id', ensureMongoConnected, async (req, res) => {
-    const { id } = req.params;
+    try {
+        const { id } = req.params;
 
-    // Derive requester community strictly from identity (admin/resident/worker), never from arbitrary frontend values.
-    const xAdminId = req.headers['x-admin-id'];
-    const xCommunityId = req.headers['x-community-id'];
+        const session = getBearerSession(req);
+        if (req.headers['authorization'] && !session) {
+            return res.status(401).json({ success: false, message: 'Invalid or expired session' });
+        }
 
-    let scopeCommunityId = null;
+        let xAdminId = req.headers['x-admin-id'];
+        let xCommunityId = req.headers['x-community-id'];
+        if ((!xAdminId || !xCommunityId) && session && session.role === 'admin') {
+            xAdminId = xAdminId || session.id;
+            xCommunityId = xCommunityId || session.communityId;
+        }
 
-    // Admin scope
-    if (xAdminId && xCommunityId) {
+        if (!xAdminId || !xCommunityId || !isValidObjectId(xAdminId) || !isValidObjectId(xCommunityId)) {
+            return res.status(403).json({ success: false, message: 'Forbidden: admin identity required' });
+        }
+
         const admin = await CommunityUser.findOne({ _id: xAdminId, role: 'admin', communityId: xCommunityId }).lean();
-        scopeCommunityId = admin?.communityId?.toString?.() || null;
-    }
-
-    // Resident/worker legacy scope
-    if (!scopeCommunityId) {
-        const candidateUserId = req.query?.userId || req.body?.userId;
-        const role = req.query?.role || req.body?.role;
-
-        if (candidateUserId && role === 'resident') {
-            const userDoc = await CommunityUser.findOne({ _id: candidateUserId, role: 'resident' }).lean();
-            scopeCommunityId = userDoc?.communityId?.toString?.() || null;
-        } else if (candidateUserId && role === 'worker') {
-            const workerDoc = await Worker.findOne({ _id: String(candidateUserId) }).lean();
-            scopeCommunityId = workerDoc?.communityId?.toString?.() || null;
+        const scopeCommunityId = admin?.communityId?.toString?.() || null;
+        if (!scopeCommunityId) {
+            return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
         }
-    }
 
-    if (!scopeCommunityId) {
+        const deletedComplaint = await Complaint.findOneAndDelete({ id, communityId: scopeCommunityId }).lean();
+
+        if (deletedComplaint) {
+            if (deletedComplaint.image) {
+                const imagePath = path.join(uploadsDir, deletedComplaint.image);
+                if (fs.existsSync(imagePath)) {
+                    fs.unlinkSync(imagePath);
+                }
+                await deleteFileFromMongo(deletedComplaint.image);
+            }
+            if (deletedComplaint.voice) {
+                const voicePath = path.join(uploadsDir, deletedComplaint.voice);
+                if (fs.existsSync(voicePath)) {
+                    fs.unlinkSync(voicePath);
+                }
+                await deleteFileFromMongo(deletedComplaint.voice);
+            }
+
+            io.to(`admin:${scopeCommunityId}`).emit('complaint:deleted', { id });
+            io.to(`resident:${scopeCommunityId}`).emit('complaint:deleted', { id });
+            io.to(`worker:${scopeCommunityId}`).emit('complaint:deleted', { id });
+            return res.json({ success: true, message: 'Complaint deleted successfully' });
+        }
+
         return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
-    }
-
-
-    const deletedComplaint = await Complaint.findOneAndDelete({ id, communityId: scopeCommunityId }).lean();
-
-    if (deletedComplaint) {
-        // Also delete associated files if they exist
-        if (deletedComplaint.image) {
-            const imagePath = path.join(__dirname, 'uploads', deletedComplaint.image);
-            if (fs.existsSync(imagePath)) {
-                fs.unlinkSync(imagePath);
-            }
-        }
-        if (deletedComplaint.voice) {
-            const voicePath = path.join(__dirname, 'uploads', deletedComplaint.voice);
-            if (fs.existsSync(voicePath)) {
-                fs.unlinkSync(voicePath);
-            }
-        }
-
-        res.json({ success: true, message: 'Complaint deleted successfully' });
-    } else {
-        // Do not leak existence across communities
-        res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+    } catch (err) {
+        console.error('DELETE /api/complaints/:id error:', err);
+        return res.status(500).json({ success: false, message: 'Server error deleting complaint' });
     }
 });
 
@@ -738,7 +933,18 @@ io.on("connection", (socket) => {
   });
 });
 
-const PORT = 5001;
+// Multer and generic upload error handler
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+  if (err && err.message && err.message.includes('Unsupported file type')) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+  return next(err);
+});
+
+const PORT = process.env.PORT || 5001;
 server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });

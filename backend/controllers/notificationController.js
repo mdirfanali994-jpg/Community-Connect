@@ -50,7 +50,7 @@ async function deriveCommunityIdFromIdentity(req) {
 
 const getNotificationsForRole = async (req, res) => {
   try {
-    const { targetRole, communityId } = req.query;
+    const { targetRole } = req.query;
     if (!targetRole) {
         return res.status(400).json({ success: false, message: 'targetRole is required' });
     }
@@ -61,7 +61,6 @@ const getNotificationsForRole = async (req, res) => {
     }
 
     const notificationsQuery = { targetRole, communityId: scopeCommunityId };
-    if (communityId) notificationsQuery.communityId = communityId;
 
     const notifications = await Notification.find(notificationsQuery)
       .sort({ createdAt: -1 })

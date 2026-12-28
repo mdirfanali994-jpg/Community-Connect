@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const complaintSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true, index: true },
-    userId: { type: Number, required: false, index: true },
+    userId: { type: mongoose.Schema.Types.Mixed, required: false, index: true },
     residentId: { type: String, default: null, index: true },
     userName: { type: String, required: true },
     flatNumber: { type: String, required: true },
@@ -32,9 +32,6 @@ const complaintSchema = new mongoose.Schema(
       assignedAt: { type: String, default: null },
       assignmentStatus: { type: String, default: null }
     },
-
-    // Backward compatible field used by existing UI/workflows
-    assignedWorker: { type: String, default: null },
 
     // Multi-tenancy scope
     communityId: { type: mongoose.Schema.Types.ObjectId, ref: 'Community', required: false, index: true },

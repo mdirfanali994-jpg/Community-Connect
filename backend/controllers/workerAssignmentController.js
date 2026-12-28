@@ -3,6 +3,43 @@ const WorkerStatusHistory = require('../models/WorkerStatusHistory');
 const WorkerRating = require('../models/WorkerRating');
 const Complaint = require('../models/Complaint');
 const CommunityUser = require('../models/CommunityUser');
+const { verifySession } = require('../services/authService');
+
+function isValidObjectId(v) {
+  return !!v && /^[a-fA-F0-9]{24}$/.test(String(v));
+}
+
+function getBearerSession(req) {
+  const authHeader = req.headers?.['authorization'];
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return verifySession(authHeader.slice(7).trim());
+  }
+  return null;
+}
+
+async function resolveAdminIdentity(req) {
+  let adminId = req.headers?.['x-admin-id'] ? String(req.headers['x-admin-id']).trim() : null;
+  let communityId = req.headers?.['x-community-id'] ? String(req.headers['x-community-id']).trim() : null;
+  const session = getBearerSession(req);
+  if ((!adminId || !communityId) && session && session.role === 'admin') {
+    adminId = adminId || (session.id ? String(session.id) : null);
+    communityId = communityId || (session.communityId ? String(session.communityId) : null);
+  }
+  if (!isValidObjectId(adminId) || !isValidObjectId(communityId)) {
+    return null;
+  }
+  const admin = await CommunityUser.findOne({ _id: adminId, role: 'admin', communityId }).lean();
+  if (!admin) return null;
+  return { adminId: String(admin._id), communityId: String(admin.communityId) };
+}
+
+function emitComplaintUpdated(complaint) {
+  if (!complaint || !complaint.communityId) return;
+  const cid = String(complaint.communityId);
+  emitNotification('complaint:updated', complaint, `admin:${cid}`);
+  emitNotification('complaint:updated', complaint, `resident:${cid}`);
+  emitNotification('complaint:updated', complaint, `worker:${cid}`);
+}
 
 // Socket.io reference (set at runtime from server.js)
 let ioRef = null;
@@ -88,15 +125,25 @@ const assignWorkerToComplaint = async (req, res) => {
       return res.status(400).json({ success: false, message: 'workerId is required' });
     }
 
-    // Verify worker existence + eligibility
+    const adminIdentity = await resolveAdminIdentity(req);
+    if (!adminIdentity) {
+      return res.status(403).json({ success: false, message: 'Forbidden: admin identity required' });
+    }
+
+    if (!isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Invalid workerId' });
+    }
+
+    // Verify worker existence + eligibility within the admin's community
     const worker = await Worker.findOne({
       _id: workerId,
+      communityId: adminIdentity.communityId,
       isActive: true,
       status: 'Approved',
     }).lean();
 
     if (!worker) {
-      return res.status(404).json({ success: false, message: 'Worker not found or not active/approved' });
+      return res.status(404).json({ success: false, message: 'Worker not found or not active/approved in your community' });
     }
 
     const now = new Date().toISOString();
@@ -120,12 +167,12 @@ const assignWorkerToComplaint = async (req, res) => {
       'timeline.assigned': now
     };
 
-    const complaintQuery = { id };
-    if (worker?.communityId) {
-      complaintQuery.communityId = worker.communityId;
-    }
+    const complaintQuery = { id, communityId: adminIdentity.communityId };
+    const complaint = await Complaint.findOne(complaintQuery).lean();
 
-    const complaint = await Complaint.findOne({ id, communityId: worker.communityId }).lean();
+    if (!complaint) {
+      return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+    }
 
     const updated = await Complaint.findOneAndUpdate(
       complaintQuery,
@@ -167,9 +214,13 @@ const assignWorkerToComplaint = async (req, res) => {
       communityId: worker.communityId
     });
 
-    // 2. Notify resident
-    if (complaint?.userId) {
-      const resident = await CommunityUser.findOne({ _id: complaint.userId }).lean();
+    // 2. Notify resident (safely resolve ObjectId from residentId or userId)
+    const residentLookupId = complaint?.residentId || complaint?.userId;
+    let resident = null;
+    if (isValidObjectId(residentLookupId)) {
+      resident = await CommunityUser.findOne({ _id: String(residentLookupId) }).lean();
+    }
+    if (resident || complaint?.userName) {
       await createAndEmitNotification({
         title: 'Complaint Assigned',
         message: `Your complaint has been assigned to ${worker.name}.`,
@@ -187,6 +238,8 @@ const assignWorkerToComplaint = async (req, res) => {
     // Set worker availability to Busy
     await Worker.findByIdAndUpdate(worker._id, { availability: 'Busy' });
 
+    emitComplaintUpdated(updated);
+
     return res.json({ success: true, complaint: updated });
   } catch (err) {
     console.error('assignWorkerToComplaint error:', err);
@@ -200,18 +253,32 @@ const assignWorkerToComplaint = async (req, res) => {
 const acceptComplaint = async (req, res) => {
   try {
     const { id } = req.params;
-    const { workerId } = req.body;
+    const session = getBearerSession(req);
+    const workerId = req.body.workerId || (session?.role === 'worker' ? (session.workerId || session.id) : null);
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
+    }
+    if (session && session.role === 'worker' && String(workerId) !== String(session.workerId || session.id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
+    }
+
+    const worker = await Worker.findOne({ _id: workerId, isActive: true }).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
     }
 
     const now = new Date().toISOString();
 
     const complaint = await Complaint.findOneAndUpdate(
-      { id, 'assignment.workerId': workerId },
+      {
+        id,
+        communityId: worker.communityId,
+        $or: [{ 'assignment.workerId': String(workerId) }, { assignedWorker: worker.name }]
+      },
       {
         status: 'Accepted',
+        'assignment.workerId': String(workerId),
         'assignment.assignmentStatus': 'Accepted',
         'timeline.accepted': now
       },
@@ -231,8 +298,6 @@ const acceptComplaint = async (req, res) => {
       communityId: complaint.communityId
     });
 
-    // Notify admin and resident
-    const worker = await Worker.findById(workerId).lean();
     const message = `${worker?.name || 'Worker'} has accepted the complaint.`;
 
     await createAndEmitNotification({
@@ -261,6 +326,8 @@ const acceptComplaint = async (req, res) => {
       flatNumber: complaint.flatNumber
     });
 
+    emitComplaintUpdated(complaint);
+
     res.json({ success: true, complaint });
   } catch (err) {
     console.error('acceptComplaint error:', err);
@@ -274,18 +341,32 @@ const acceptComplaint = async (req, res) => {
 const startComplaint = async (req, res) => {
   try {
     const { id } = req.params;
-    const { workerId } = req.body;
+    const session = getBearerSession(req);
+    const workerId = req.body.workerId || (session?.role === 'worker' ? (session.workerId || session.id) : null);
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
+    }
+    if (session && session.role === 'worker' && String(workerId) !== String(session.workerId || session.id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
+    }
+
+    const worker = await Worker.findOne({ _id: workerId, isActive: true }).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
     }
 
     const now = new Date().toISOString();
 
     const complaint = await Complaint.findOneAndUpdate(
-      { id, 'assignment.workerId': workerId },
+      {
+        id,
+        communityId: worker.communityId,
+        $or: [{ 'assignment.workerId': String(workerId) }, { assignedWorker: worker.name }]
+      },
       {
         status: 'Work In Progress',
+        'assignment.workerId': String(workerId),
         'assignment.assignmentStatus': 'Started',
         'timeline.started': now
       },
@@ -305,7 +386,6 @@ const startComplaint = async (req, res) => {
       communityId: complaint.communityId
     });
 
-    const worker = await Worker.findById(workerId).lean();
     const message = `${worker?.name || 'Worker'} has started working on the complaint.`;
 
     await createAndEmitNotification({
@@ -334,6 +414,8 @@ const startComplaint = async (req, res) => {
       flatNumber: complaint.flatNumber
     });
 
+    emitComplaintUpdated(complaint);
+
     res.json({ success: true, complaint });
   } catch (err) {
     console.error('startComplaint error:', err);
@@ -347,18 +429,32 @@ const startComplaint = async (req, res) => {
 const markInProgress = async (req, res) => {
   try {
     const { id } = req.params;
-    const { workerId } = req.body;
+    const session = getBearerSession(req);
+    const workerId = req.body.workerId || (session?.role === 'worker' ? (session.workerId || session.id) : null);
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
+    }
+    if (session && session.role === 'worker' && String(workerId) !== String(session.workerId || session.id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
+    }
+
+    const worker = await Worker.findOne({ _id: workerId, isActive: true }).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
     }
 
     const now = new Date().toISOString();
 
     const complaint = await Complaint.findOneAndUpdate(
-      { id, 'assignment.workerId': workerId },
+      {
+        id,
+        communityId: worker.communityId,
+        $or: [{ 'assignment.workerId': String(workerId) }, { assignedWorker: worker.name }]
+      },
       {
         status: 'Work In Progress',
+        'assignment.workerId': String(workerId),
         'assignment.assignmentStatus': 'In Progress',
         'timeline.inProgress': now
       },
@@ -378,7 +474,6 @@ const markInProgress = async (req, res) => {
       communityId: complaint.communityId
     });
 
-    const worker = await Worker.findById(workerId).lean();
     const message = `${worker?.name || 'Worker'} has updated the complaint to In Progress.`;
 
     await createAndEmitNotification({
@@ -403,6 +498,8 @@ const markInProgress = async (req, res) => {
       communityId: complaint.communityId
     });
 
+    emitComplaintUpdated(complaint);
+
     res.json({ success: true, complaint });
   } catch (err) {
     console.error('markInProgress error:', err);
@@ -416,10 +513,15 @@ const markInProgress = async (req, res) => {
 const completeComplaint = async (req, res) => {
   try {
     const { id } = req.params;
-    const { workerId, completionNotes } = req.body;
+    const session = getBearerSession(req);
+    const workerId = req.body.workerId || (session?.role === 'worker' ? (session.workerId || session.id) : null);
+    const { completionNotes } = req.body;
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
+    }
+    if (session && session.role === 'worker' && String(workerId) !== String(session.workerId || session.id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
     }
 
     const now = new Date().toISOString();
@@ -434,10 +536,14 @@ const completeComplaint = async (req, res) => {
       return res.status(400).json({ success: false, message: 'At least one completion photo is required' });
     }
 
-    const worker = await Worker.findById(workerId).lean();
+    const worker = await Worker.findOne({ _id: workerId, isActive: true }).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
+    }
 
     const update = {
       status: 'Completed',
+      'assignment.workerId': String(workerId),
       'assignment.assignmentStatus': 'Completed',
       'timeline.completed': now,
       completion: {
@@ -450,7 +556,11 @@ const completeComplaint = async (req, res) => {
     };
 
     const complaint = await Complaint.findOneAndUpdate(
-      { id, 'assignment.workerId': workerId },
+      {
+        id,
+        communityId: worker.communityId,
+        $or: [{ 'assignment.workerId': String(workerId) }, { assignedWorker: worker.name }]
+      },
       update,
       { new: true, lean: true }
     );
@@ -527,12 +637,20 @@ const completeComplaint = async (req, res) => {
 const residentApproveCompletion = async (req, res) => {
   try {
     const { id } = req.params;
-    const { userId, review } = req.body;
+    const session = getBearerSession(req);
+    const userId = req.body.userId || (session?.role === 'resident' ? session.id : null);
+    const { review } = req.body;
 
-    if (!userId) {
+    if (!userId || !isValidObjectId(userId)) {
       return res.status(400).json({
         success: false,
-        message: 'userId is required'
+        message: 'Valid userId is required'
+      });
+    }
+    if (session && session.role === 'resident' && String(userId) !== String(session.id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: resident ownership mismatch'
       });
     }
 
@@ -586,29 +704,24 @@ const residentApproveCompletion = async (req, res) => {
       });
     }
 
-    /*
-     * Ownership check.
-     *
-     * Newer records may eventually store the real MongoDB user ID.
-     * Older records currently store a numeric legacy userId.
-     *
-     * For legacy records, require BOTH the numeric legacy match
-     * and the resident's name + flat number to match.
-     */
+    const idMatch =
+      (existingComplaint.residentId && String(existingComplaint.residentId) === String(resident._id)) ||
+      (existingComplaint.userId && String(existingComplaint.userId) === String(resident._id));
+
     const nameMatch =
-  String(existingComplaint.userName || '').trim().toLowerCase() ===
-  String(resident.fullName || '').trim().toLowerCase();
+      String(existingComplaint.userName || '').trim().toLowerCase() ===
+      String(resident.fullName || '').trim().toLowerCase();
 
-const flatMatch =
-  String(existingComplaint.flatNumber || '').trim() ===
-  String(resident.flatNumber || '').trim();
+    const flatMatch =
+      String(existingComplaint.flatNumber || '').trim() ===
+      String(resident.flatNumber || '').trim();
 
-if (!nameMatch || !flatMatch) {
-  return res.status(403).json({
-    success: false,
-    message: 'Forbidden: complaint does not belong to this resident'
-  });
-}
+    if (!idMatch && (!nameMatch || !flatMatch)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: complaint does not belong to this resident'
+      });
+    }
 
     const now = new Date().toISOString();
 
@@ -675,17 +788,7 @@ if (!nameMatch || !flatMatch) {
       flatNumber: complaint.flatNumber
     });
 
-    emitNotification(
-      'complaint:updated',
-      complaint,
-      `admin:${complaint.communityId}`
-    );
-
-    emitNotification(
-      'complaint:updated',
-      complaint,
-      `worker:${complaint.communityId}`
-    );
+    emitComplaintUpdated(complaint);
 
     res.json({
       success: true,
@@ -707,12 +810,20 @@ if (!nameMatch || !flatMatch) {
 const residentRequestRework = async (req, res) => {
   try {
     const { id } = req.params;
-    const { userId, review } = req.body;
+    const session = getBearerSession(req);
+    const userId = req.body.userId || (session?.role === 'resident' ? session.id : null);
+    const { review } = req.body;
 
-    if (!userId) {
+    if (!userId || !isValidObjectId(userId)) {
       return res.status(400).json({
         success: false,
-        message: 'userId is required'
+        message: 'Valid userId is required'
+      });
+    }
+    if (session && session.role === 'resident' && String(userId) !== String(session.id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: resident ownership mismatch'
       });
     }
 
@@ -762,6 +873,10 @@ const residentRequestRework = async (req, res) => {
       });
     }
 
+    const idMatch =
+      (existingComplaint.residentId && String(existingComplaint.residentId) === String(resident._id)) ||
+      (existingComplaint.userId && String(existingComplaint.userId) === String(resident._id));
+
     const nameMatch =
       String(existingComplaint.userName || '').trim().toLowerCase() ===
       String(resident.fullName || '').trim().toLowerCase();
@@ -770,7 +885,7 @@ const residentRequestRework = async (req, res) => {
       String(existingComplaint.flatNumber || '').trim() ===
       String(resident.flatNumber || '').trim();
 
-    if (!nameMatch || !flatMatch) {
+    if (!idMatch && (!nameMatch || !flatMatch)) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: complaint does not belong to this resident'
@@ -883,22 +998,25 @@ const reassignWorker = async (req, res) => {
     const { id } = req.params;
     const { workerId, assignedBy } = req.body;
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    const adminIdentity = await resolveAdminIdentity(req);
+    if (!adminIdentity) {
+      return res.status(403).json({ success: false, message: 'Forbidden: admin identity required' });
+    }
+
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
     }
 
     const worker = await Worker.findOne({
       _id: workerId,
+      communityId: adminIdentity.communityId,
       isActive: true,
       status: 'Approved',
     }).lean();
 
     if (!worker) {
-      return res.status(404).json({ success: false, message: 'Worker not found or not active/approved' });
+      return res.status(404).json({ success: false, message: 'Worker not found or not active/approved in your community' });
     }
-
-    // Get the current complaint to know previous worker
-    const currentComplaint = await Complaint.findOne({ id }).lean();
 
     const now = new Date().toISOString();
 
@@ -922,14 +1040,19 @@ const reassignWorker = async (req, res) => {
     };
 
     const complaint = await Complaint.findOneAndUpdate(
-      { id },
+      { id, communityId: adminIdentity.communityId },
       update,
       { new: true, lean: true }
     );
 
     if (!complaint) {
-      return res.status(404).json({ success: false, message: 'Complaint not found' });
+      return res.status(404).json({ success: false, message: 'Complaint not found in your community' });
     }
+
+    await Worker.findByIdAndUpdate(worker._id, {
+      $addToSet: { assignedComplaints: id },
+      availability: 'Busy'
+    });
 
     await recordStatusHistory({
       complaintId: id,
@@ -968,6 +1091,8 @@ const reassignWorker = async (req, res) => {
       flatNumber: complaint.flatNumber
     });
 
+    emitComplaintUpdated(complaint);
+
     res.json({ success: true, complaint });
   } catch (err) {
     console.error('reassignWorker error:', err);
@@ -981,23 +1106,46 @@ const reassignWorker = async (req, res) => {
 const listWorkersAssignedComplaints = async (req, res) => {
   try {
     const { workerId } = req.params;
-    const { communityId } = req.query;
+    const session = getBearerSession(req);
 
-    if (!workerId) {
-      return res.status(400).json({ success: false, message: 'workerId is required' });
+    if (!workerId || !isValidObjectId(workerId)) {
+      return res.status(400).json({ success: false, message: 'Valid workerId is required' });
     }
 
-    const worker = await Worker.findOne({ _id: workerId }).lean();
-    const derivedCommunityId = worker?.communityId?.toString?.() || null;
-    const query = { 'assignment.workerId': workerId };
+    if (session) {
+      if (session.role === 'worker' && String(workerId) !== String(session.workerId || session.id)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: worker identity mismatch' });
+      }
+      if (session.role === 'resident') {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+    }
 
-    if (!derivedCommunityId && !communityId) {
+    const worker = await Worker.findOne({ _id: String(workerId), isActive: true }).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, message: 'Worker not found' });
+    }
+
+    const derivedCommunityId = worker?.communityId?.toString?.() || worker?.societyId || null;
+    if (!derivedCommunityId) {
       return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
     }
-    const scopeCommunityId = derivedCommunityId || communityId;
-    query.communityId = scopeCommunityId;
 
-    const complaints = await Complaint.find(query).sort({ date: -1 }).lean();
+    if (session && session.role === 'admin' && String(session.communityId) !== String(derivedCommunityId)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: community isolation' });
+    }
+
+    const workerOr = [{ 'assignment.workerId': String(workerId) }];
+    if (worker.name) {
+      workerOr.push({ assignedWorker: worker.name });
+    }
+
+    const query = {
+      communityId: derivedCommunityId,
+      $or: workerOr
+    };
+
+    const complaints = await Complaint.find(query).sort({ createdAt: -1, date: -1 }).lean();
     return res.json({ success: true, complaints });
   } catch (err) {
     console.error('listWorkersAssignedComplaints error:', err);
