@@ -104,7 +104,7 @@ function InstallAppBanner() {
     <aside
       role="region"
       aria-label="Install Community Connect app"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[90] max-w-sm ml-auto flex items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border border-gray-200 dark:border-gray-700 shadow-lg text-gray-900 dark:text-gray-100"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[90] w-[calc(100%-2rem)] sm:w-auto sm:max-w-md ml-auto flex items-center gap-3 p-3 rounded-2xl bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border border-gray-200 dark:border-gray-700 shadow-lg text-gray-900 dark:text-gray-100"
     >
       <img
         src="/icons/icon-192.png"
@@ -112,18 +112,18 @@ function InstallAppBanner() {
         className="w-10 h-10 rounded-xl shrink-0"
       />
 
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold leading-tight truncate">
+      <div className="min-w-0 flex-1 pr-1">
+        <p className="text-sm font-semibold leading-tight whitespace-nowrap">
           Install Community Connect
         </p>
         {showIphoneTip && !deferredPrompt ? (
-          <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 flex items-center gap-1 flex-wrap">
+          <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 flex items-center gap-1 whitespace-nowrap">
             <Share className="w-3.5 h-3.5 shrink-0 text-primary" />
             <span>Share &gt; Add to Home Screen</span>
           </p>
         ) : (
-          <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 truncate">
-            Open directly without a browser bar
+          <p className="text-xs text-gray-600 dark:text-gray-400 mt-0.5 whitespace-nowrap">
+            Add to your home screen
           </p>
         )}
       </div>
@@ -132,10 +132,10 @@ function InstallAppBanner() {
         <button
           type="button"
           onClick={handleInstall}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" />
-          Install app
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          Install
         </button>
       )}
 

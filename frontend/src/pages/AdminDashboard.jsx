@@ -461,93 +461,100 @@ const AdminDashboard = () => {
   return (
     <div className="space-y-6 animate-fade-in transition-colors duration-300">
       {/* Header Panel */}
-      <div className="flex justify-between items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden group transition-colors">
-        <div className="absolute top-0 left-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all"></div>
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-4">
-          <div className="h-10 sm:h-12 shrink-0 flex items-center">
-            <img
-              src="/assets/community-connect-logo.png"
-              alt="Community Connect"
-              className="h-9 sm:h-11 w-auto object-contain"
-            />
+      <div className="flex flex-col gap-5 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative z-30 group transition-colors">
+        <div className="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none">
+          <div className="absolute top-0 left-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all"></div>
+        </div>
+
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+            <div className="h-10 sm:h-12 shrink-0 flex items-center">
+              <img
+                src="/assets/community-connect-logo.png"
+                alt="Community Connect"
+                className="h-9 sm:h-11 w-auto object-contain"
+              />
+            </div>
+            <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white transition-colors leading-snug break-words">Admin Dashboard - {JSON.parse(localStorage.getItem('user') || '{}')?.communityName || 'Your Society'}</h1>
+              <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5 transition-colors truncate">Welcome to {JSON.parse(localStorage.getItem('user') || '{}')?.communityName || 'Your Society'}</p>
+            </div>
           </div>
-          <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">Admin Dashboard - {JSON.parse(localStorage.getItem('user') || '{}')?.communityName || 'Your Society'}</h1>
-            <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors">Welcome to {JSON.parse(localStorage.getItem('user') || '{}')?.communityName || 'Your Society'}</p>
+
+          <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+            <NotificationBell
+              targetRoleLabel="Admin"
+              notifications={notifications}
+              unreadCount={unreadCount}
+              onMarkRead={handleMarkRead}
+              onMarkAllRead={handleMarkAllRead}
+            />
+
+            <button 
+              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}
+              className="whitespace-nowrap shrink-0 text-sm font-medium text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-100 dark:border-red-900/50 px-4 py-2 rounded-xl transition-all"
+            >
+              Logout
+            </button>
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center gap-3">
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-4 border-t border-gray-200/80 dark:border-gray-800/80">
           <button 
             onClick={() => navigate('/map')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
             title="Open community geographical map view"
           >
-            <MapPin className="w-4 h-4 mr-1.5" />
+            <MapPin className="w-4 h-4 mr-1.5 shrink-0" />
             Run Map View
           </button>
 
           <button 
             onClick={() => navigate('/admin/finance')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <Wallet className="w-4 h-4 mr-1.5" />
+            <Wallet className="w-4 h-4 mr-1.5 shrink-0" />
             Finance
           </button>
 
-<button 
+          <button 
             onClick={() => navigate('/admin/visitors')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <Shield className="w-4 h-4 mr-1.5" />
+            <Shield className="w-4 h-4 mr-1.5 shrink-0" />
             Visitors
           </button>
 
-<button 
+          <button 
             onClick={() => navigate('/admin/packages')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <Package className="w-4 h-4 mr-1.5" />
+            <Package className="w-4 h-4 mr-1.5 shrink-0" />
             Packages
           </button>
 
           <button 
             onClick={() => navigate('/admin/notices')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <Megaphone className="w-4 h-4 mr-1.5" />
+            <Megaphone className="w-4 h-4 mr-1.5 shrink-0" />
             Notices
           </button>
 
           <button 
             onClick={() => navigate('/admin/events')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <CalendarDays className="w-4 h-4 mr-1.5" />
+            <CalendarDays className="w-4 h-4 mr-1.5 shrink-0" />
             Events
           </button>
 
           <button 
             onClick={() => navigate('/admin/polls')}
-            className="flex items-center text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
+            className="flex items-center whitespace-nowrap shrink-0 text-sm font-medium text-primary hover:text-primary-dark bg-primary/10 hover:bg-primary/20 border border-primary/20 px-4 py-2 rounded-xl transition-all"
           >
-            <BarChart3 className="w-4 h-4 mr-1.5" />
+            <BarChart3 className="w-4 h-4 mr-1.5 shrink-0" />
             Polls
-          </button>
-
-          <NotificationBell
-            targetRoleLabel="Admin"
-            notifications={notifications}
-            unreadCount={unreadCount}
-            onMarkRead={handleMarkRead}
-            onMarkAllRead={handleMarkAllRead}
-          />
-
-          <button 
-            onClick={async () => { await logout(); navigate('/login', { replace: true }); }}
-            className="text-sm font-medium text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-100 dark:border-red-900/50 px-4 py-2 rounded-xl transition-all"
-          >
-            Logout
           </button>
         </div>
       </div>
@@ -588,8 +595,8 @@ const AdminDashboard = () => {
       </div>
 
       <div className="bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 overflow-hidden transition-colors">
-        <div className="p-6 border-b border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row justify-between items-center bg-gray-50/50 dark:bg-gray-900/40 transition-colors">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 sm:mb-0 transition-colors">Complaint Registry</h2>
+        <div className="p-6 border-b border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gray-50/50 dark:bg-gray-900/40 transition-colors">
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white transition-colors">Complaint Registry</h2>
           <div className="relative">
             <select 
               className="appearance-none bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 text-sm rounded-xl pl-4 pr-10 py-2 outline-none focus:ring-2 focus:ring-primary focus:border-primary transition-all"

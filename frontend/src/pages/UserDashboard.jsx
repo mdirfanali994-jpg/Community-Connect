@@ -565,9 +565,9 @@ const UserDashboard = () => {
   return (
     <div className="space-y-6 animate-fade-in transition-colors duration-300">
       {/* Header Panel */}
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden group transition-colors">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all"></div>
-        <div className="relative z-10 mb-4 sm:mb-0 flex flex-col sm:flex-row sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden group transition-colors">
+        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all pointer-events-none"></div>
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
           <div className="h-10 sm:h-12 shrink-0 flex items-center">
             <img
               src="/assets/community-connect-logo.png"
@@ -575,18 +575,21 @@ const UserDashboard = () => {
               className="h-9 sm:h-11 w-auto object-contain"
             />
           </div>
-          <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">Resident Dashboard - {user?.communityName || 'Your Society'}</h1>
-            <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors">Welcome to {user?.communityName || 'Your Society'}, <span className="text-gray-700 dark:text-gray-200 font-medium">{user.name}</span> <span className="px-2 py-0.5 ml-2 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-xs font-mono text-primary transition-colors">FLAT {user.flat}</span></p>
+          <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white transition-colors leading-snug break-words">Resident Dashboard - {user?.communityName || 'Your Society'}</h1>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 transition-colors flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>Welcome to {user?.communityName || 'Your Society'}, <span className="text-gray-700 dark:text-gray-200 font-medium">{user.name}</span></span>
+              <span className="px-2 py-0.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-xs font-mono text-primary transition-colors whitespace-nowrap">FLAT {user.flat}</span>
+            </p>
           </div>
         </div>
-        <div className="relative z-10 flex items-center space-x-4">
-          <Link to="/public-board" className="text-primary hover:text-primary-dark hover:underline text-sm font-medium transition-colors">
+        <div className="relative z-10 flex flex-wrap items-center gap-3 shrink-0">
+          <Link to="/public-board" className="whitespace-nowrap shrink-0 text-primary hover:text-primary-dark hover:underline text-sm font-medium transition-colors">
             View Public Board
           </Link>
           <button 
             onClick={async () => { await logout(); navigate('/login', { replace: true }); }}
-            className="text-sm font-medium text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-100 dark:border-red-900/50 px-4 py-2 rounded-xl transition-all"
+            className="whitespace-nowrap shrink-0 text-sm font-medium text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-100 dark:border-red-900/50 px-4 py-2 rounded-xl transition-all"
           >
             Logout
           </button>
@@ -595,7 +598,7 @@ const UserDashboard = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 {/* Module Navigation Card */}
-        <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+        <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <Link
             to="/user/finance"
             className="group flex items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-5 rounded-3xl border border-gray-200 dark:border-gray-800 hover:border-primary/30 dark:hover:border-primary/40 transition-all hover:shadow-lg hover:shadow-primary/5"

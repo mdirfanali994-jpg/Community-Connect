@@ -159,9 +159,9 @@ const WorkerDashboard = () => {
   return (
     <div className="space-y-6 animate-fade-in transition-colors duration-300">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden group transition-colors">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all"></div>
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden group transition-colors">
+        <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-[40px] group-hover:bg-primary/20 transition-all pointer-events-none"></div>
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
             <div className="h-10 sm:h-12 shrink-0 flex items-center">
               <img
                 src="/assets/community-connect-logo.png"
@@ -169,17 +169,17 @@ const WorkerDashboard = () => {
                 className="h-9 sm:h-11 w-auto object-contain"
               />
             </div>
-            <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4">
-              <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">
+            <div className="sm:border-l sm:border-gray-200 sm:dark:border-gray-800 sm:pl-4 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white transition-colors">
                 Worker Dashboard
               </h1>
-              <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors text-sm">
-                Welcome, <span className="font-medium text-gray-700 dark:text-gray-200">{user?.name}</span>
-                {workerData?.profession && <span className="ml-2 px-2 py-0.5 bg-primary/10 text-primary rounded-full text-xs">{workerData.profession}</span>}
+              <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors text-sm flex flex-wrap items-center gap-2">
+                <span>Welcome, <span className="font-medium text-gray-700 dark:text-gray-200">{user?.name}</span></span>
+                {workerData?.profession && <span className="px-2 py-0.5 bg-primary/10 text-primary rounded-full text-xs whitespace-nowrap">{workerData.profession}</span>}
               </p>
             </div>
           </div>
-        <div className="relative z-10 flex items-center gap-3">
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
           {/* Availability Toggle */}
           <Link
             to="/worker/profile"

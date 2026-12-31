@@ -259,19 +259,19 @@ const navigate = useNavigate();
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden">
-        <div className="relative z-10">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800 relative overflow-hidden">
+        <div className="relative z-10 min-w-0">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-primary/10 border border-primary/20 rounded-xl">
+            <div className="p-3 bg-primary/10 border border-primary/20 rounded-xl shrink-0">
               <Shield className="w-6 h-6 text-primary" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Security Dashboard</h1>
               <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm">Gate Management & Visitor Control</p>
             </div>
           </div>
         </div>
-<div className="relative z-10 flex items-center gap-3 mt-3 sm:mt-0">
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             onClick={() => navigate('/worker/packages')}
             className="flex items-center px-4 py-2 bg-primary/10 text-primary border border-primary/20 rounded-xl text-sm font-semibold transition-all"

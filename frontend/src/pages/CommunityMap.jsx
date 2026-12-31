@@ -162,13 +162,13 @@ const CommunityMap = () => {
 
   return (
     <div className="space-y-6 animate-fade-in transition-colors duration-300 h-[calc(100vh-6rem)] flex flex-col pb-6">
-      <div className="flex justify-between items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm dark:shadow-none border border-gray-200 dark:border-gray-800 transition-colors shrink-0">
-        <div className="flex items-center">
-          <div className="p-3 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl mr-4">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm dark:shadow-none border border-gray-200 dark:border-gray-800 transition-colors shrink-0">
+        <div className="flex items-center min-w-0">
+          <div className="p-3 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl mr-4 shrink-0">
             <MapPin className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white transition-colors">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white transition-colors break-words">
               Community Map {communityName ? `— ${communityName}` : ''}
             </h1>
             <p className="text-gray-500 dark:text-gray-400 mt-1 transition-colors text-sm">
@@ -178,7 +178,7 @@ const CommunityMap = () => {
         </div>
         <Link
           to={userRole === 'admin' ? '/admin/dashboard' : userRole === 'worker' ? '/worker/dashboard' : '/user/dashboard'}
-          className="flex items-center px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 rounded-xl transition-colors"
+          className="flex items-center whitespace-nowrap shrink-0 self-start sm:self-center px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 rounded-xl transition-colors"
         >
           <ArrowLeft className="w-4 h-4 mr-2" />
           Back to Dashboard

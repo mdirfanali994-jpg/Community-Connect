@@ -208,14 +208,14 @@ const AdminPolls = () => {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800">
-        <div>
+      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4 bg-white/80 dark:bg-gray-900/60 backdrop-blur-xl p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-800">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Community Polls</h1>
           <p className="text-gray-500 dark:text-gray-400 mt-1 text-sm">Create polls and track community votes</p>
         </div>
-        <div className="flex gap-2 mt-3 sm:mt-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {analytics && (
-            <div className="flex gap-2 mr-2">
+            <div className="flex flex-wrap gap-2">
               {[
                 { label: 'Total', value: analytics.totalPolls },
                 { label: 'Open', value: analytics.open },

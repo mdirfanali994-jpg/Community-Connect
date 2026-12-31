@@ -47,7 +47,7 @@ const NotificationBell = ({
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-[360px] sm:w-[420px] bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200 dark:border-gray-800 rounded-2xl shadow-xl z-[100] overflow-hidden">
+        <div className="absolute right-0 mt-2 w-[360px] sm:w-[420px] max-w-[calc(100vw-2rem)] bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200 dark:border-gray-800 rounded-2xl shadow-xl z-[100] overflow-hidden">
           <div className="p-4 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between">
             <div>
               <div className="text-sm font-semibold text-gray-900 dark:text-white">Notifications</div>
